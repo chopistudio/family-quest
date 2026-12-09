@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FamilyQuest — Gatekeeper Chores & Star Rewards</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Fredoka for kid-friendly headings -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="script.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-indigo-100 selection:text-indigo-800">
+
+  <!-- Confetti Overlay for Reward Redemptions & Gatekeeper Unlocks -->
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- Floating Toast Container -->
+  <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- General Purpose Modal -->
+  <div id="app-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 animate-pop border border-slate-100 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="modal-title" class="text-xl font-bold text-slate-900">Modal</h3>
+        <button type="button" onclick="closeModal()" class="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer">
+          ✕
+        </button>
+      </div>
+      <div id="modal-body" class="space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Photo Proof Lightbox Modal -->
+  <div id="lightbox-modal" onclick="closeLightbox()" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4">
+    <div onclick="event.stopPropagation()" class="bg-white rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl animate-pop">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div>
+          <h4 id="lightbox-title" class="font-bold text-slate-900 text-sm sm:text-base">Photo Proof</h4>
+          <p id="lightbox-subtitle" class="text-xs text-slate-500"></p>
+        </div>
+        <button type="button" onclick="closeLightbox()" class="p-2 rounded-xl text-slate-500 hover:bg-slate-100 transition cursor-pointer">✕</button>
+      </div>
+      <div class="bg-slate-900 flex items-center justify-center max-h-[70vh] overflow-hidden">
+        <img id="lightbox-img" src="" alt="Task proof full view" class="max-h-[70vh] w-auto object-contain" />
+      </div>
+      <div id="lightbox-note-bar" class="hidden px-5 py-3 bg-amber-50 border-t border-amber-100 text-xs text-amber-900 font-medium"></div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       VIEW 1: DUAL-PORTAL LANDING PAGE
+  ====================================================================== -->
+  <div id="view-landing" class="flex-1 flex flex-col">
+    <header class="theme-header w-full backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white text-xl shadow-md shadow-indigo-200">
+            🏆
+          </div>
+          <span class="font-display text-2xl font-bold tracking-tight text-slate-900">Family<span class="text-indigo-600">Quest</span></span>
+        </div>
+        <span class="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider px-3.5 py-1.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+          🛡️ Gatekeeper Chores & ⭐ Star Store
+        </span>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 flex flex-col justify-center">
+      <!-- Hero Intro -->
+      <div class="text-center max-w-3xl mx-auto mb-10">
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-100/90 text-amber-900 text-xs font-bold mb-4 border border-amber-200">
+          <span>🛡️ Mandatory Gatekeeper Chores + ⭐ Bonus Star Rewards</span>
+        </div>
+        <h1 class="font-display text-3xl sm:text-5xl font-bold text-slate-900 leading-tight mb-4">
+          FamilyQuest — <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-violet-600 to-amber-500">Gatekeeper Chores & Star Rewards</span>
+        </h1>
+        <p class="text-slate-600 text-base sm:text-lg leading-relaxed">
+          Kids finish their <strong>Must-Do Gatekeeper chores</strong> to unlock their Star Wallet, then complete <strong>Bonus chores</strong> with photo or click verification to redeem TV time, gaming, or ice cream trips!
+        </p>
+      </div>
+
+      <!-- Side-by-Side Portal Cards -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8 items-stretch">
+        
+        <!-- LEFT CARD: PARENT PORTAL -->
+        <section class="bg-white rounded-3xl shadow-xl shadow-slate-200/60 border border-slate-200/80 overflow-hidden flex flex-col">
+          <div class="bg-gradient-to-r from-slate-900 to-indigo-950 px-6 py-5 text-white flex items-center gap-3">
+            <span class="text-2xl">🛡️</span>
+            <div>
+              <h2 class="font-display text-xl font-bold">Parent Portal</h2>
+              <p class="text-xs text-indigo-200">Manage kids, mandatory vs. bonus chores, photo approvals & reward store</p>
+            </div>
+          </div>
+
+          <div class="p-6 sm:p-8 flex-1 flex flex-col">
+            <!-- Tabs: Sign In vs Create Account -->
+            <div class="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl mb-6">
+              <button type="button" id="tab-parent-signin" onclick="switchParentAuthTab('signin')"
+                class="py-2.5 px-4 rounded-xl text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm cursor-pointer">
+                Sign In
+              </button>
+              <button type="button" id="tab-parent-signup" onclick="switchParentAuthTab('signup')"
+                class="py-2.5 px-4 rounded-xl text-sm font-semibold transition-all text-slate-600 hover:text-slate-900 cursor-pointer">
+                Create Parent Account
+              </button>
+            </div>
+
+            <!-- Parent Sign In Form -->
+            <form id="form-parent-signin" onsubmit="handleParentSignIn(event)" class="space-y-4 flex-1 flex flex-col justify-between">
+              <div class="space-y-4">
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1.5" for="signin-email">Email Address</label>
+                  <input id="signin-email" type="email" required placeholder="you@example.com"
+                    class="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition text-sm" />
+                </div>
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1.5" for="signin-password">Password</label>
+                  <input id="signin-password" type="password" required placeholder="••••"
+                    class="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition text-sm" />
+                </div>
+                <p id="parent-signin-error" class="hidden text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 font-medium"></p>
+              </div>
+              <button type="submit"
+                class="w-full mt-6 py-3.5 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-semibold shadow-lg shadow-indigo-200 transition cursor-pointer">
+                Sign In to Parent Hub →
+              </button>
+            </form>
+
+            <!-- Parent Create Account Form -->
+            <form id="form-parent-signup" onsubmit="handleParentSignUp(event)" class="hidden space-y-4 flex-1 flex flex-col justify-between">
+              <div class="space-y-4">
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1.5" for="signup-name">Parent Full Name</label>
+                  <input id="signup-name" type="text" required placeholder="Your name"
+                    class="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition text-sm" />
+                </div>
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1.5" for="signup-email">Email Address</label>
+                  <input id="signup-email" type="email" required placeholder="you@example.com"
+                    class="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition text-sm" />
+                </div>
+                <div>
+                  <label class="block text-sm font-semibold text-slate-700 mb-1.5" for="signup-password">Create Password</label>
+                  <input id="signup-password" type="password" required minlength="4" placeholder="At least 4 characters"
+                    class="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none transition text-sm" />
+                </div>
+                <p id="parent-signup-error" class="hidden text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 font-medium"></p>
+              </div>
+              <button type="submit"
+                class="w-full mt-6 py-3.5 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-semibold shadow-lg shadow-indigo-200 transition cursor-pointer">
+                Create Parent Account ✨
+              </button>
+            </form>
+          </div>
+        </section>
+
+        <!-- RIGHT CARD: KID ZONE LOGIN -->
+        <section class="bg-gradient-to-br from-amber-50 via-orange-50 to-rose-50 rounded-3xl shadow-xl shadow-amber-200/50 border-2 border-amber-200/80 overflow-hidden flex flex-col">
+          <div class="bg-gradient-to-r from-amber-500 to-orange-500 px-6 py-5 text-white flex items-center gap-3">
+            <span class="text-2xl animate-float inline-block">🦊</span>
+            <div>
+              <h2 class="font-display text-xl font-bold">Kid Zone Login</h2>
+              <p class="text-xs text-amber-100">Log in with the username & password created by your parent</p>
+            </div>
+          </div>
+
+          <div class="p-6 sm:p-8 flex-1 flex flex-col">
+            <div class="bg-white/90 backdrop-blur-sm rounded-2xl p-4 mb-6 border border-amber-200/80 flex items-center gap-3.5">
+              <span class="text-3xl">⭐</span>
+              <p class="text-sm text-slate-700 font-medium">
+                Finish your <strong>Must-Do</strong> tasks to unlock your Star Wallet, then spend stars in the <strong>Reward Store</strong>!
+              </p>
+            </div>
+
+            <form id="form-kid-signin" onsubmit="handleKidSignIn(event)" class="space-y-4 flex-1 flex flex-col justify-between">
+              <div class="space-y-4">
+                <div>
+                  <label class="block text-sm font-bold text-slate-700 mb-1.5" for="kid-login-username">Kid Username</label>
+                  <input id="kid-login-username" type="text" required autocomplete="off" placeholder="Child username"
+                    class="w-full px-4 py-3 rounded-2xl bg-white border-2 border-amber-200 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 outline-none transition text-base font-medium" />
+                </div>
+                <div>
+                  <label class="block text-sm font-bold text-slate-700 mb-1.5" for="kid-login-password">Secret Password</label>
+                  <input id="kid-login-password" type="password" required placeholder="••••"
+                    class="w-full px-4 py-3 rounded-2xl bg-white border-2 border-amber-200 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 outline-none transition text-base font-medium" />
+                </div>
+                <p id="kid-signin-error" class="hidden text-sm text-rose-600 bg-white border border-rose-200 rounded-xl px-3.5 py-2.5 font-medium"></p>
+              </div>
+
+              <button type="submit"
+                class="w-full mt-6 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 active:scale-[0.99] text-white font-display text-lg font-semibold shadow-lg shadow-amber-300/60 transition cursor-pointer">
+                Enter Kid Zone 🚀
+              </button>
+            </form>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- =====================================================================
+       VIEW 2: PARENT DASHBOARD (GATEKEEPER + POINT STORE MANAGEMENT)
+  ====================================================================== -->
+  <div id="view-parent" class="hidden flex-1 flex flex-col">
+    <!-- Top Navigation Bar -->
+    <header class="theme-header border-b border-slate-200 sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-indigo-600 flex items-center justify-center text-white text-xl shadow-sm">
+            🏆
+          </div>
+          <div>
+            <h1 class="font-display text-xl font-bold text-slate-900">FamilyQuest <span class="text-indigo-600 text-xs font-sans font-bold uppercase tracking-wider ml-1">Parent Hub</span></h1>
+            <p id="parent-header-name" class="text-xs text-slate-500 font-medium">Parent account</p>
+          </div>
+        </div>
+
+        <!-- Kid Profile Switcher Tabs + Add Kid -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div id="parent-kid-switcher-tabs" class="flex flex-wrap items-center gap-1.5">
+            <!-- Rendered dynamically -->
+          </div>
+          <button type="button" onclick="openAddKidModal()"
+            class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition cursor-pointer">
+            + Add Kid
+          </button>
+        </div>
+
+        <!-- Action Badges & Sign Out -->
+        <div class="flex items-center gap-2">
+          <a href="#parent-action-queues" id="nav-badge-approvals"
+            class="hidden px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5">
+            <span>🔔 Approvals</span>
+            <span id="nav-count-approvals" class="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px]">0</span>
+          </a>
+          <a href="#parent-action-queues" id="nav-badge-claims"
+            class="hidden px-3 py-1.5 rounded-xl bg-violet-100 text-violet-900 border border-violet-300 text-xs font-bold flex items-center gap-1.5">
+            <span>🎁 Claims</span>
+            <span id="nav-count-claims" class="px-1.5 py-0.5 rounded-full bg-violet-600 text-white text-[10px]">0</span>
+          </a>
+          <button type="button" onclick="logout()"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer">
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+
+      <!-- =================================================================
+           ACTION QUEUES SECTION (Pending Task Approvals & Claimed Rewards)
+      ================================================================== -->
+      <section id="parent-action-queues" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        <!-- QUEUE 1: PENDING TASK APPROVALS -->
+        <div id="parent-pending-tasks-card" class="hidden bg-gradient-to-br from-amber-50 to-orange-50/60 rounded-3xl border-2 border-amber-300/90 p-5 sm:p-6 shadow-sm space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center text-lg shadow-sm">🔔</span>
+              <div>
+                <h2 class="font-display text-lg font-bold text-slate-900">Pending Task Approvals</h2>
+                <p class="text-xs text-slate-600">Review photo proofs & approve chores to award stars</p>
+              </div>
+            </div>
+            <span id="queue-pending-count" class="px-2.5 py-1 rounded-full bg-amber-500 text-white text-xs font-bold">0</span>
+          </div>
+          <div id="parent-pending-tasks-list" class="space-y-3"></div>
+        </div>
+
+        <!-- QUEUE 2: CLAIMED REWARDS QUEUE (FULFILLMENT CENTER) -->
+        <div id="parent-claimed-rewards-card" class="hidden bg-gradient-to-br from-violet-50 to-indigo-50/70 rounded-3xl border-2 border-violet-300/90 p-5 sm:p-6 shadow-sm space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center text-lg shadow-sm">🎁</span>
+              <div>
+                <h2 class="font-display text-lg font-bold text-slate-900">Claimed Rewards Queue</h2>
+                <p class="text-xs text-slate-600">Rewards redeemed by kids ready for parent fulfillment</p>
+              </div>
+            </div>
+            <span id="queue-claims-count" class="px-2.5 py-1 rounded-full bg-violet-600 text-white text-xs font-bold">0</span>
+          </div>
+          <div id="parent-claimed-rewards-list" class="space-y-3"></div>
+        </div>
+
+      </section>
+
+      <!-- EMPTY STATE WHEN NO KIDS EXIST -->
+      <div id="parent-no-kids-empty" class="hidden bg-white rounded-3xl border-2 border-dashed border-slate-300 p-12 text-center space-y-4">
+        <div class="text-5xl">🦊🦁🚀</div>
+        <h2 class="font-display text-2xl font-bold text-slate-900">Add Your First Kid Profile</h2>
+        <p class="text-sm text-slate-500 max-w-md mx-auto">
+          Create a username and password for your child so they can log in, complete their Gatekeeper chores, and spend stars in your family Reward Store.
+        </p>
+        <button type="button" onclick="openAddKidModal()"
+          class="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md cursor-pointer">
+          + Create Kid Account
+        </button>
+      </div>
+
+      <!-- SELECTED CHILD OVERVIEW & TWO-COLUMN WORKSPACE -->
+      <div id="parent-kid-workspace" class="hidden space-y-6">
+
+        <!-- SELECTED CHILD OVERVIEW CARD -->
+        <section class="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <!-- Left: Child Identity & Login Credentials -->
+          <div class="flex flex-wrap items-center gap-4">
+            <div id="overview-kid-avatar" class="w-16 h-16 rounded-2xl bg-amber-100 border-2 border-amber-200 flex items-center justify-center text-3xl shrink-0">
+              🦊
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h2 id="overview-kid-name" class="font-display text-2xl font-bold text-slate-900">Child Name</h2>
+                <span id="overview-gatekeeper-pill" class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                  🔒 No Must-Dos Yet
+                </span>
+                <button type="button" onclick="openEditCurrentKidModal()" title="Edit Child Profile"
+                  class="text-xs font-semibold text-slate-500 hover:text-indigo-600 underline cursor-pointer">
+                  Edit Profile
+                </button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600">
+                  User: <strong id="overview-kid-username" class="text-slate-900">username</strong>
+                </span>
+                <span class="bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 flex items-center gap-1.5">
+                  Pass: <strong id="overview-kid-password" class="font-mono text-slate-900">••••</strong>
+                  <button type="button" onclick="toggleOverviewPassword()" id="overview-pwd-toggle" class="text-indigo-600 font-bold hover:underline cursor-pointer">Show</button>
+                </span>
+                <button type="button" onclick="copyCurrentKidCredentials()"
+                  class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 font-bold cursor-pointer">
+                  Copy Login
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Spendable Star Balance + Quick Adjustments + Reset Daily Chores -->
+          <div class="flex flex-wrap items-center gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
+            <div class="pr-3 border-r border-slate-200">
+              <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Spendable Balance</p>
+              <div class="flex items-center gap-2 mt-0.5">
+                <span id="overview-kid-stars" class="font-display text-2xl font-bold text-amber-500">0 ⭐</span>
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="adjustKidStars(-5)" title="Deduct 5 Stars"
+                    class="px-2 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 text-xs font-bold cursor-pointer">
+                    -5 ⭐
+                  </button>
+                  <button type="button" onclick="adjustKidStars(5)" title="Award 5 Bonus Stars"
+                    class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-600 border border-slate-200 text-xs font-bold cursor-pointer">
+                    +5 ⭐
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <button type="button" onclick="confirmResetDailyChores()"
+              class="px-4 py-2.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5"
+              title="Resets all chores back to To-Do without affecting saved stars">
+              <span>🔄 Reset Daily Chores</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- TWO-COLUMN MANAGEMENT WORKSPACE -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- LEFT COLUMN (7 Cols): CHORE MANAGER (MANDATORY VS. BONUS) -->
+          <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200/90 shadow-sm p-5 sm:p-6 space-y-6">
+            <div>
+              <h3 id="chore-manager-heading" class="font-display text-xl font-bold text-slate-900">Chore Manager</h3>
+              <p class="text-xs text-slate-500">Assign Mandatory Gatekeeper duties (0 ⭐) and Bonus Star-earning chores.</p>
+            </div>
+
+            <!-- CREATE CHORE FORM -->
+            <form onsubmit="handleCreateTask(event)" class="bg-slate-50 rounded-2xl border border-slate-200/90 p-4 sm:p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-indigo-600">+ Add New Chore</span>
+              </div>
+
+              <!-- Role Selector Radio Cards: Mandatory (Gatekeeper) vs Bonus (Point Earner) -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button type="button" id="role-card-mandatory" onclick="selectTaskRole('mandatory')"
+                  class="text-left p-3.5 rounded-2xl border-2 border-indigo-600 bg-indigo-50/60 transition cursor-pointer">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-bold text-slate-900">🛡️ Mandatory (Gatekeeper)</span>
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">0 ⭐</span>
+                  </div>
+                  <p class="text-xs text-slate-600 mt-1">Required daily duty. Keeps Reward Store locked until verified.</p>
+                </button>
+
+                <button type="button" id="role-card-bonus" onclick="selectTaskRole('bonus')"
+                  class="text-left p-3.5 rounded-2xl border-2 border-slate-200 bg-white hover:border-amber-300 transition cursor-pointer">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-bold text-slate-900">⭐ Bonus (Point Earner)</span>
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">+Stars</span>
+                  </div>
+                  <p class="text-xs text-slate-600 mt-1">Extra chore that awards stars toward the Reward Store.</p>
+                </button>
+              </div>
+              <input type="hidden" id="new-task-role" value="mandatory" />
+
+              <!-- Star Reward Input (Active when Bonus is selected; locked at 0 when Mandatory) -->
+              <div id="star-reward-box" class="bg-white rounded-2xl p-3.5 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 opacity-60">
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-700" for="new-task-stars">Star Reward Value</label>
+                  <p id="star-reward-hint" class="text-xs text-slate-500">Locked at 0 ⭐ for Mandatory Gatekeeper duties</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onclick="setTaskStarQuick(10)" class="star-quick-btn px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer" disabled>+10</button>
+                  <button type="button" onclick="setTaskStarQuick(20)" class="star-quick-btn px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer" disabled>+20</button>
+                  <button type="button" onclick="setTaskStarQuick(30)" class="star-quick-btn px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer" disabled>+30</button>
+                  <button type="button" onclick="setTaskStarQuick(50)" class="star-quick-btn px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer" disabled>+50</button>
+                  <div class="flex items-center gap-1 ml-1">
+                    <input id="new-task-stars" type="number" min="0" max="500" value="0" disabled
+                      class="w-16 px-2.5 py-1 rounded-lg border border-slate-300 text-sm font-bold text-center bg-slate-100" />
+                    <span class="text-sm">⭐</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Title & Category -->
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div class="sm:col-span-8">
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1" for="new-task-title">Chore Title</label>
+                  <input id="new-task-title" type="text" required oninput="handleTaskTitleSmartCheck(this.value)"
+                    placeholder="e.g., Vacuum Living Room or Finish Math Homework"
+                    class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-indigo-500 outline-none text-sm" />
+                </div>
+                <div class="sm:col-span-4">
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1" for="new-task-category">Category</label>
+                  <select id="new-task-category"
+                    class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-indigo-500 outline-none text-sm font-medium text-slate-700">
+                    <option value="Bedroom">🛏️ Bedroom</option>
+                    <option value="Kitchen">🍽️ Kitchen</option>
+                    <option value="Homework">📚 Homework</option>
+                    <option value="Living Room">🛋️ Living Room</option>
+                    <option value="Outdoors">🌿 Outdoors</option>
+                    <option value="Pets">🐾 Pets</option>
+                    <option value="Hygiene">🪥 Hygiene</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Smart Keyword Detection Banner -->
+              <div id="smart-keyword-banner" class="hidden rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <span id="smart-keyword-text" class="text-indigo-900 font-medium">💡 Smart Suggestion</span>
+                <button type="button" onclick="applySmartKeywordSuggestion()"
+                  class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shrink-0 cursor-pointer">
+                  Apply
+                </button>
+              </div>
+
+              <!-- Parent Verification Toggle + Method Radio Cards -->
+              <div class="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-3">
+                <div class="flex items-center justify-between gap-3">
+                  <div>
+                    <p class="text-sm font-bold text-slate-800">Requires Parent Verification?</p>
+                    <p id="ver-toggle-subtext" class="text-xs text-slate-500">OFF — Kid checks off directly (auto-verified)</p>
+                  </div>
+                  <button type="button" id="btn-toggle-verification" role="switch" aria-checked="false" onclick="toggleTaskVerification()"
+                    class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-slate-300 transition-colors duration-200">
+                    <span id="knob-toggle-verification"
+                      class="pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow transition duration-200 translate-x-0"></span>
+                  </button>
+                  <input type="hidden" id="new-task-requires-ver" value="false" />
+                  <input type="hidden" id="new-task-ver-method" value="approve" />
+                </div>
+
+                <div id="ver-method-cards" class="hidden pt-2.5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2.5 animate-pop">
+                  <button type="button" id="ver-card-approve" onclick="selectTaskVerMethod('approve')"
+                    class="text-left p-3 rounded-xl border-2 border-indigo-600 bg-indigo-50/50 transition cursor-pointer flex items-start gap-2.5">
+                    <span class="text-lg">✅</span>
+                    <div>
+                      <p class="text-xs font-bold text-slate-900">Parent Click Approve</p>
+                      <p class="text-[11px] text-slate-600">Moves to approval queue until you click Approve.</p>
+                    </div>
+                  </button>
+
+                  <button type="button" id="ver-card-photo" onclick="selectTaskVerMethod('photo')"
+                    class="text-left p-3 rounded-xl border-2 border-slate-200 bg-white hover:border-indigo-300 transition cursor-pointer flex items-start gap-2.5">
+                    <span class="text-lg">📷</span>
+                    <div>
+                      <p class="text-xs font-bold text-slate-900">Upload Picture Proof</p>
+                      <p class="text-[11px] text-slate-600">Kid must upload or snap a photo for your review.</p>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex justify-end">
+                <button type="submit"
+                  class="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition cursor-pointer">
+                  + Add Chore
+                </button>
+              </div>
+            </form>
+
+            <!-- CATEGORIZED TASK LISTS FOR SELECTED KID -->
+            <div class="space-y-6">
+              <!-- Group 1: Mandatory Gatekeeper Chores -->
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <h4 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
+                    <span>🛡️ Mandatory Gatekeeper Chores (0 ⭐)</span>
+                  </h4>
+                  <span id="parent-mandatory-count" class="text-xs font-bold text-slate-500">0 tasks</span>
+                </div>
+                <div id="parent-mandatory-list" class="space-y-2"></div>
+              </div>
+
+              <!-- Group 2: Bonus Star-Earning Chores -->
+              <div class="space-y-2.5 pt-2 border-t border-slate-100">
+                <div class="flex items-center justify-between">
+                  <h4 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
+                    <span>⭐ Bonus Star-Earning Chores</span>
+                  </h4>
+                  <span id="parent-bonus-count" class="text-xs font-bold text-amber-600">0 tasks</span>
+                </div>
+                <div id="parent-bonus-list" class="space-y-2"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- RIGHT COLUMN (5 Cols): FAMILY REWARD STORE MANAGER -->
+          <section class="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 shadow-sm p-5 sm:p-6 space-y-6">
+            <div>
+              <h3 class="font-display text-xl font-bold text-slate-900">🏪 Family Reward Store</h3>
+              <p class="text-xs text-slate-500">Create tiered prizes your kids can buy once their Must-Do chores are done.</p>
+            </div>
+
+            <!-- Add Reward Item Form -->
+            <form onsubmit="handleCreateReward(event)" class="bg-amber-50/70 rounded-2xl border border-amber-200/80 p-4 space-y-3.5">
+              <span class="block text-xs font-bold uppercase tracking-wider text-amber-800">+ Add Store Reward</span>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Choose Icon</label>
+                <div id="reward-icon-picker" class="flex flex-wrap gap-1.5"></div>
+                <input type="hidden" id="new-reward-icon" value="🎮" />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div class="sm:col-span-8">
+                  <label class="block text-xs font-bold text-slate-700 mb-1" for="new-reward-title">Reward Title</label>
+                  <input id="new-reward-title" type="text" required placeholder="e.g., 1 Hour Gaming Time"
+                    class="w-full px-3.5 py-2 rounded-xl bg-white border border-slate-300 focus:border-amber-500 outline-none text-sm" />
+                </div>
+                <div class="sm:col-span-4">
+                  <label class="block text-xs font-bold text-slate-700 mb-1" for="new-reward-cost">Star Cost ⭐</label>
+                  <input id="new-reward-cost" type="number" min="5" max="1000" step="5" required value="30"
+                    class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 focus:border-amber-500 outline-none text-sm font-bold" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1" for="new-reward-desc">Short Description</label>
+                <input id="new-reward-desc" type="text" placeholder="e.g., Extra console or PC gaming session"
+                  class="w-full px-3.5 py-2 rounded-xl bg-white border border-slate-300 focus:border-amber-500 outline-none text-sm" />
+              </div>
+
+              <button type="submit"
+                class="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm shadow-sm transition cursor-pointer">
+                + Add to Reward Store
+              </button>
+            </form>
+
+            <!-- Active Reward Store Items List -->
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Active Store Items</h4>
+                <span id="parent-store-count" class="text-xs font-bold text-slate-500">0 items</span>
+              </div>
+              <div id="parent-store-list" class="space-y-2.5"></div>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- =====================================================================
+       VIEW 3: KID DASHBOARD (WALLET, GATEKEEPER CHECKLIST & REWARD STORE)
+  ====================================================================== -->
+  <div id="view-kid" class="hidden flex-1 flex flex-col bg-gradient-to-b from-amber-50/70 via-slate-50 to-indigo-50/50">
+    <!-- Kid Header -->
+    <header class="theme-header backdrop-blur-md border-b border-amber-200/80 sticky top-0 z-30">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div id="kid-nav-avatar" class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-2xl shadow-md shadow-amber-200">
+            🦊
+          </div>
+          <div>
+            <h1 id="kid-nav-greeting" class="font-display text-xl sm:text-2xl font-bold text-slate-900">Hi there!</h1>
+            <p class="text-xs font-medium text-slate-500">Unlock your wallet & spend stars in the Reward Store</p>
+          </div>
+        </div>
+        <button type="button" onclick="logout()"
+          class="px-4 py-2 rounded-2xl text-xs sm:text-sm font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer">
+          Log Out
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+
+      <!-- TOP STAR WALLET & GATEKEEPER BANNER -->
+      <section class="bg-white rounded-3xl border-2 border-amber-300/90 shadow-lg shadow-amber-100/70 p-6 sm:p-7 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center text-3xl shadow-md shadow-amber-200 shrink-0">
+              ⭐
+            </div>
+            <div>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-full">
+                My Star Wallet
+              </span>
+              <div class="flex items-baseline gap-2 mt-1">
+                <span id="kid-wallet-balance" class="font-display text-4xl sm:text-5xl font-bold text-slate-900">0 ⭐</span>
+                <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">Available</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-slate-50 rounded-2xl px-4 py-3 border border-slate-200/80 sm:text-right">
+            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Must-Do Gatekeeper Progress</p>
+            <p id="kid-gatekeeper-fraction" class="font-display text-2xl font-bold text-emerald-600 mt-0.5">No Must-Dos</p>
+          </div>
+        </div>
+
+        <!-- Dual-Segment Gatekeeper Progress Bar -->
+        <div class="space-y-2">
+          <div class="w-full h-4 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200 flex">
+            <div id="kid-gk-bar-verified" class="progress-fill h-full bg-emerald-500 rounded-l-full transition-all duration-500" data-progress="100"></div>
+            <div id="kid-gk-bar-pending" class="progress-fill h-full striped-amber transition-all duration-500" data-progress="0"></div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+            <span>Gatekeeper Rule: Finish all Must-Do chores to unlock the Reward Store</span>
+            <div class="flex items-center gap-3">
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span> Verified</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span> Pending Approval</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dynamic Lock / Unlock Status Banner -->
+        <div id="kid-lock-status-banner" class="rounded-2xl p-4 bg-amber-50 border-2 border-amber-300 text-amber-950 flex items-center gap-3 text-sm font-bold">
+          <span class="text-2xl">🔒</span>
+          <span id="kid-lock-status-text">Complete your required chores to unlock the Reward Store.</span>
+        </div>
+      </section>
+
+      <!-- TWO-SECTION INTERACTIVE CHECKLIST -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        
+        <!-- SECTION 1: MUST-DO CHORES (GATEKEEPERS) -->
+        <section class="space-y-3">
+          <div class="px-1">
+            <h2 class="font-display text-xl font-bold text-slate-900 flex items-center gap-2">
+              <span>🛡️ Must-Do Chores</span>
+              <span class="text-xs font-sans font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">Gatekeepers</span>
+            </h2>
+            <p class="text-xs text-slate-500">Required daily duties (0 ⭐) — Unlocks your Reward Store!</p>
+          </div>
+          <div id="kid-mandatory-list" class="space-y-3"></div>
+        </section>
+
+        <!-- SECTION 2: BONUS CHORES (EARN EXTRA STARS) -->
+        <section class="space-y-3">
+          <div class="px-1">
+            <h2 class="font-display text-xl font-bold text-slate-900 flex items-center gap-2">
+              <span>⭐ Bonus Chores</span>
+              <span class="text-xs font-sans font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">Earn Extra Stars</span>
+            </h2>
+            <p class="text-xs text-slate-500">Complete extra tasks to grow your Star Wallet balance!</p>
+          </div>
+          <div id="kid-bonus-list" class="space-y-3"></div>
+        </section>
+
+      </div>
+
+      <!-- REWARD STORE (SPEND YOUR STARS) -->
+      <section class="space-y-4 pt-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div>
+            <h2 class="font-display text-2xl font-bold text-slate-900">🏪 Reward Store — Spend Your Stars</h2>
+            <p class="text-xs sm:text-sm text-slate-500">Choose what you want to redeem once all Must-Do chores are verified!</p>
+          </div>
+          <span id="kid-store-wallet-pill" class="px-3.5 py-1.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold">
+            Wallet: 0 ⭐
+          </span>
+        </div>
+
+        <div id="kid-reward-store-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <!-- Populated dynamically -->
+        </div>
+      </section>
+
+      <!-- MY CLAIMED REWARDS STRIP -->
+      <section id="kid-claimed-strip-section" class="hidden bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-display text-lg font-bold text-slate-900">🎟️ My Claimed Rewards</h3>
+          <span class="text-xs text-slate-500">Show your parent to enjoy your redeemed rewards!</span>
+        </div>
+        <div id="kid-claimed-strip-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
+      </section>
+
+    </main>
+  </div>
+
+  <footer class="theme-footer w-full border-t border-slate-200 px-4 py-4 text-center text-xs text-slate-500">
+    <p>Made with ❤️ by ChopiStudio &copy; 2026</p>
+  </footer>
+
+</body>
+</html>
