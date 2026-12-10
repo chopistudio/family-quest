@@ -116,10 +116,14 @@ tailwind.config = {
 };
 
 // =========================================================================
-// 1. CONSTANTS & STORAGE KEYS
+// 1. SUPABASE CONFIGURATION, CONSTANTS & STATE
 // =========================================================================
-const STORAGE_KEY = 'familyquest_v3_data';
-const SESSION_KEY = 'familyquest_v3_session';
+const SUPABASE_URL = 'https://mxrgsomyrqnlqemwmpxk.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_lSrxcjB2l_tgJiTnGK-sUQ_TleWCSuG';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const SELECTED_KID_KEY = 'familyquest_selected_kid_id';
+const KID_EMAIL_DOMAIN = 'kids.familyquest.app';
 
 const KID_AVATARS = ['🦊', '🦁', '🚀', '🎨', '⚽', '🦄', '🎮'];
 const REWARD_ICONS = ['🎮', '📺', '🍦', '🎬', '🍕', '🚲', '🧸', '💵'];
@@ -150,54 +154,183 @@ function createEmptyData() {
 }
 
 let appData = createEmptyData();
-
-let session = null; // { role: 'parent' | 'kid', userId: string, selectedKidId?: string }
+let session = null; // { role: 'parent' | 'kid', userId: string, email?: string, selectedKidId?: string }
 let overviewPwdVisible = false;
 let smartSuggestionMethod = null;
 let pendingUploadDataUrl = null;
+let pendingUploadBlob = null;
+let realtimeChannel = null;
 
-function generateId(prefix = 'id') {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-}
-
-function loadState() {
+function saveSelectedKidPreference() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      appData = JSON.parse(raw);
+    if (session && session.selectedKidId) {
+      localStorage.setItem(SELECTED_KID_KEY, session.selectedKidId);
     } else {
-      appData = createEmptyData();
-      saveData();
-    }
-    const rawSession = localStorage.getItem(SESSION_KEY);
-    if (rawSession) {
-      session = JSON.parse(rawSession);
+      localStorage.removeItem(SELECTED_KID_KEY);
     }
   } catch (e) {
-    console.error('Failed to load state:', e);
+    console.warn('Unable to store selected kid preference:', e);
+  }
+}
+
+function getSelectedKidPreference() {
+  try {
+    return localStorage.getItem(SELECTED_KID_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Hydrates in-memory appData from Supabase for the currently signed-in parent or kid
+ */
+async function syncFamilyState(authUser) {
+  if (!authUser) {
     appData = createEmptyData();
+    session = null;
+    return;
+  }
+
+  const { data: myProfile, error: profileErr } = await sb
+    .from('profiles')
+    .select('*')
+    .eq('id', authUser.id)
+    .single();
+
+  if (profileErr || !myProfile) {
+    console.error('Failed to fetch user profile:', profileErr);
+    appData = createEmptyData();
+    session = null;
+    return;
+  }
+
+  const familyParentId = myProfile.role === 'parent' ? myProfile.id : myProfile.parent_id;
+
+  const [parentRes, kidsRes, tasksRes, rewardsRes, claimsRes] = await Promise.all([
+    sb.from('profiles').select('*').eq('id', familyParentId).single(),
+    sb.from('profiles').select('*').eq('parent_id', familyParentId).eq('role', 'kid').order('created_at', { ascending: true }),
+    sb.from('tasks').select('*').eq('parent_id', familyParentId).order('created_at', { ascending: true }),
+    sb.from('rewards').select('*').eq('parent_id', familyParentId).order('cost', { ascending: true }),
+    sb.from('redemptions').select('*').eq('parent_id', familyParentId).order('created_at', { ascending: false }),
+  ]);
+
+  const parentRow = parentRes.data;
+  const kidRows = kidsRes.data || [];
+  const taskRows = tasksRes.data || [];
+  const rewardRows = rewardsRes.data || [];
+  const claimRows = claimsRes.data || [];
+
+  const kidsMap = {};
+  const mappedKids = kidRows.map((k) => {
+    const mapped = {
+      id: k.id,
+      parentId: k.parent_id,
+      name: k.display_name,
+      username: k.username || '',
+      password: k.kid_password || '••••',
+      avatar: k.avatar || '🦊',
+      starBalance: k.stars || 0,
+    };
+    kidsMap[k.id] = mapped;
+    return mapped;
+  });
+
+  appData = {
+    parents: parentRow
+      ? [
+          {
+            id: parentRow.id,
+            name: parentRow.display_name,
+            email: myProfile.role === 'parent' ? authUser.email : '',
+          },
+        ]
+      : [],
+    kids: mappedKids,
+    tasks: taskRows.map((t) => ({
+      id: t.id,
+      kidId: t.kid_id,
+      title: t.title,
+      category: t.category || 'Anytime of the day',
+      role: t.is_mandatory ? 'mandatory' : 'bonus',
+      stars: t.stars || 0,
+      requiresVerification: t.requires_verification,
+      verificationMethod: t.verification_method || 'approve',
+      status: t.status || 'todo',
+      proofImage: t.photo_url || null,
+      proofNote: t.proof_note || '',
+      submittedAt: t.submitted_at || null,
+      feedbackNote: t.feedback || '',
+    })),
+    rewards: rewardRows.map((r) => ({
+      id: r.id,
+      parentId: r.parent_id,
+      title: r.title,
+      icon: r.icon || '🎁',
+      cost: r.cost,
+      description: r.description || '',
+    })),
+    claimedRewards: claimRows.map((c) => {
+      const k = kidsMap[c.kid_id] || { name: 'Kid', avatar: '🦊' };
+      return {
+        id: c.id,
+        kidId: c.kid_id,
+        kidName: k.name,
+        kidAvatar: k.avatar,
+        rewardTitle: c.reward_title,
+        rewardIcon: c.reward_icon || '🎁',
+        cost: c.cost,
+        claimedAt: c.created_at
+          ? new Date(c.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+          : 'Recently',
+        status: c.status || 'claimed',
+      };
+    }),
+  };
+
+  if (myProfile.role === 'parent') {
+    const prevSelected = (session && session.selectedKidId) || getSelectedKidPreference();
+    const validSelected = mappedKids.some((k) => k.id === prevSelected)
+      ? prevSelected
+      : mappedKids.length > 0
+      ? mappedKids[0].id
+      : null;
+
+    session = {
+      role: 'parent',
+      userId: myProfile.id,
+      email: authUser.email,
+      selectedKidId: validSelected,
+    };
+    saveSelectedKidPreference();
+  } else {
+    session = {
+      role: 'kid',
+      userId: myProfile.id,
+    };
   }
 }
 
-function saveData() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
-  } catch (e) {
-    console.error('Failed to save state:', e);
-    showToast('Storage limit reached. Remove some saved items and try again.');
+function subscribeToFamilyRealtime() {
+  if (realtimeChannel) {
+    sb.removeChannel(realtimeChannel);
+    realtimeChannel = null;
   }
+  if (!session) return;
+
+  realtimeChannel = sb
+    .channel('familyquest-live')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, handleLiveChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'redemptions' }, handleLiveChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, handleLiveChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'rewards' }, handleLiveChange)
+    .subscribe();
 }
 
-function saveSession() {
-  try {
-    if (session) {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    } else {
-      localStorage.removeItem(SESSION_KEY);
-    }
-  } catch (e) {
-    console.error('Failed to save session:', e);
-  }
+async function handleLiveChange() {
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return;
+  await syncFamilyState(user);
+  renderApp();
 }
 
 // =========================================================================
@@ -226,97 +359,134 @@ function switchParentAuthTab(tab) {
   }
 }
 
-function handleParentSignIn(event) {
+async function handleParentSignIn(event) {
   event.preventDefault();
   const email = document.getElementById('signin-email').value.trim().toLowerCase();
   const password = document.getElementById('signin-password').value;
   const errEl = document.getElementById('parent-signin-error');
-
-  const parent = appData.parents.find(
-    (p) => p.email.toLowerCase() === email && p.password === password
-  );
-
-  if (!parent) {
-    errEl.textContent = 'Invalid email or password. Create an account if you are new here.';
-    errEl.classList.remove('hidden');
-    return;
-  }
+  const submitBtn = event.target.querySelector('button[type="submit"]');
 
   errEl.classList.add('hidden');
-  const kids = appData.kids.filter((k) => k.parentId === parent.id);
-  session = {
-    role: 'parent',
-    userId: parent.id,
-    selectedKidId: kids.length > 0 ? kids[0].id : null,
-  };
-  saveSession();
-  showToast(`Welcome back, ${parent.name}!`);
-  renderApp();
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) {
+      errEl.textContent = error.message || 'Invalid email or password.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    await syncFamilyState(data.user);
+    if (!session || session.role !== 'parent') {
+      await sb.auth.signOut();
+      errEl.textContent = 'This account is not registered as a Parent account.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    subscribeToFamilyRealtime();
+    const parent = appData.parents[0];
+    showToast(`Welcome back, ${parent ? parent.name : 'Parent'}!`);
+    renderApp();
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
 }
 
-function handleParentSignUp(event) {
+async function handleParentSignUp(event) {
   event.preventDefault();
   const name = document.getElementById('signup-name').value.trim();
   const email = document.getElementById('signup-email').value.trim().toLowerCase();
   const password = document.getElementById('signup-password').value;
   const errEl = document.getElementById('parent-signup-error');
+  const submitBtn = event.target.querySelector('button[type="submit"]');
 
-  if (appData.parents.some((p) => p.email.toLowerCase() === email)) {
-    errEl.textContent = 'An account with that email already exists. Please sign in.';
-    errEl.classList.remove('hidden');
-    return;
+  errEl.classList.add('hidden');
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const { data, error } = await sb.auth.signUp({ email, password });
+    if (error) {
+      errEl.textContent = error.message;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    if (!data.session) {
+      errEl.textContent = 'Check your email to confirm your account, or disable "Confirm email" in Supabase Auth settings.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const { error: profileError } = await sb.from('profiles').insert({
+      id: data.user.id,
+      role: 'parent',
+      display_name: name,
+    });
+
+    if (profileError) {
+      errEl.textContent = profileError.message;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    await syncFamilyState(data.user);
+    subscribeToFamilyRealtime();
+    event.target.reset();
+    showToast('Parent account created! Add a kid profile to get started.');
+    renderApp();
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
-
-  const newParent = {
-    id: generateId('parent'),
-    name,
-    email,
-    password,
-  };
-  appData.parents.push(newParent);
-  saveData();
-
-  session = {
-    role: 'parent',
-    userId: newParent.id,
-    selectedKidId: null,
-  };
-  saveSession();
-  event.target.reset();
-  showToast('Parent account created! Add a kid profile to get started.');
-  renderApp();
 }
 
-function handleKidSignIn(event) {
+async function handleKidSignIn(event) {
   event.preventDefault();
   const username = document.getElementById('kid-login-username').value.trim().toLowerCase();
   const password = document.getElementById('kid-login-password').value;
   const errEl = document.getElementById('kid-signin-error');
-
-  const kid = appData.kids.find(
-    (k) => k.username.toLowerCase() === username && k.password === password
-  );
-
-  if (!kid) {
-    errEl.textContent = 'Username or password did not match. Ask your parent to double-check!';
-    errEl.classList.remove('hidden');
-    return;
-  }
+  const submitBtn = event.target.querySelector('button[type="submit"]');
 
   errEl.classList.add('hidden');
-  session = {
-    role: 'kid',
-    userId: kid.id,
-  };
-  saveSession();
-  showToast(`Welcome to Kid Zone, ${kid.name}!`);
-  renderApp();
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const kidEmail = `${username}@${KID_EMAIL_DOMAIN}`;
+    const { data, error } = await sb.auth.signInWithPassword({ email: kidEmail, password });
+
+    if (error) {
+      errEl.textContent = 'Username or password did not match. Ask your parent to double-check!';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    await syncFamilyState(data.user);
+    if (!session || session.role !== 'kid') {
+      await sb.auth.signOut();
+      errEl.textContent = 'Could not load Kid Zone profile.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    subscribeToFamilyRealtime();
+    const kid = appData.kids.find((k) => k.id === session.userId);
+    showToast(`Welcome to Kid Zone, ${kid ? kid.name : username}!`);
+    renderApp();
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
 }
 
-function logout() {
+async function logout() {
+  if (realtimeChannel) {
+    sb.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  await sb.auth.signOut();
   session = null;
+  appData = createEmptyData();
   overviewPwdVisible = false;
-  saveSession();
   renderApp();
   showToast('Signed out.');
 }
@@ -328,7 +498,7 @@ function logout() {
 function selectKidTab(kidId) {
   session.selectedKidId = kidId;
   overviewPwdVisible = false;
-  saveSession();
+  saveSelectedKidPreference();
   renderParentDashboard();
 }
 
@@ -357,8 +527,8 @@ function openAddKidModal() {
           <input id="modal-kid-username" type="text" required placeholder="e.g., maya" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">Password</label>
-          <input id="modal-kid-password" type="text" required placeholder="e.g., 1234" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+          <label class="block text-xs font-bold text-slate-600 mb-1">Password (min 6 chars)</label>
+          <input id="modal-kid-password" type="text" required minlength="6" placeholder="e.g., maya123" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
         </div>
       </div>
       <div>
@@ -374,7 +544,7 @@ function openAddKidModal() {
   );
 }
 
-function handleCreateKid(event) {
+async function handleCreateKid(event) {
   event.preventDefault();
   const name = document.getElementById('modal-kid-name').value.trim();
   const username = document.getElementById('modal-kid-username').value.trim().toLowerCase();
@@ -382,6 +552,7 @@ function handleCreateKid(event) {
   const avatar = document.getElementById('modal-kid-avatar').value || '🦊';
   const starBalance = Math.max(0, parseInt(document.getElementById('modal-kid-stars').value, 10) || 0);
   const errEl = document.getElementById('modal-kid-error');
+  const submitBtn = event.target.querySelector('button[type="submit"]');
 
   if (/\s/.test(username)) {
     errEl.textContent = 'Username cannot contain spaces.';
@@ -394,22 +565,57 @@ function handleCreateKid(event) {
     return;
   }
 
-  const newKid = {
-    id: generateId('kid'),
-    parentId: session.userId,
-    name,
-    username,
-    password,
-    avatar,
-    starBalance,
-  };
-  appData.kids.push(newKid);
-  session.selectedKidId = newKid.id;
-  saveData();
-  saveSession();
-  closeModal();
-  renderParentDashboard();
-  showToast(`Created account for ${name}!`);
+  errEl.classList.add('hidden');
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    // Non-persisting client prevents signing the parent out when creating the kid's Auth user
+    const tempClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const kidEmail = `${username}@${KID_EMAIL_DOMAIN}`;
+    const { data: authData, error: authError } = await tempClient.auth.signUp({
+      email: kidEmail,
+      password,
+    });
+
+    if (authError) {
+      errEl.textContent = authError.message.includes('already registered')
+        ? `Username "${username}" is already taken.`
+        : authError.message;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const { error: profileError } = await sb.from('profiles').insert({
+      id: authData.user.id,
+      role: 'kid',
+      display_name: name,
+      username,
+      kid_password: password,
+      avatar,
+      parent_id: session.userId,
+      stars: starBalance,
+    });
+
+    if (profileError) {
+      errEl.textContent = profileError.message;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    session.selectedKidId = authData.user.id;
+    saveSelectedKidPreference();
+    const { data: { user } } = await sb.auth.getUser();
+    await syncFamilyState(user);
+
+    closeModal();
+    renderParentDashboard();
+    showToast(`Created account for ${name}!`);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
 }
 
 function openEditCurrentKidModal() {
@@ -436,11 +642,11 @@ function openEditCurrentKidModal() {
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">Username</label>
-          <input id="edit-kid-un" type="text" required value="${escapeHtml(kid.username)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+          <input id="edit-kid-un" type="text" readonly value="${escapeHtml(kid.username)}" title="Username is fixed after creation" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">Password</label>
-          <input id="edit-kid-pw" type="text" required value="${escapeHtml(kid.password)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+          <label class="block text-xs font-bold text-slate-600 mb-1">Saved Password</label>
+          <input id="edit-kid-pw" type="text" readonly value="${escapeHtml(kid.password)}" title="Delete and recreate kid profile to reset login password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-sm" />
         </div>
       </div>
       <p id="edit-kid-err" class="hidden text-xs text-rose-600 font-semibold"></p>
@@ -455,28 +661,28 @@ function openEditCurrentKidModal() {
   );
 }
 
-function handleUpdateKid(event, kidId) {
+async function handleUpdateKid(event, kidId) {
   event.preventDefault();
   const kid = appData.kids.find((k) => k.id === kidId);
   if (!kid) return;
 
   const name = document.getElementById('edit-kid-nm').value.trim();
-  const username = document.getElementById('edit-kid-un').value.trim().toLowerCase();
-  const password = document.getElementById('edit-kid-pw').value.trim();
   const avatar = document.getElementById('edit-kid-av').value;
   const errEl = document.getElementById('edit-kid-err');
 
-  if (appData.kids.some((k) => k.id !== kidId && k.username.toLowerCase() === username)) {
-    errEl.textContent = 'Username already taken.';
+  const { error } = await sb
+    .from('profiles')
+    .update({ display_name: name, avatar })
+    .eq('id', kidId);
+
+  if (error) {
+    errEl.textContent = error.message;
     errEl.classList.remove('hidden');
     return;
   }
 
   kid.name = name;
-  kid.username = username;
-  kid.password = password;
   kid.avatar = avatar;
-  saveData();
   closeModal();
   renderParentDashboard();
   showToast('Updated profile!');
@@ -500,14 +706,19 @@ function openDeleteKidConfirmation(kidId) {
   );
 }
 
-function deleteKidProfile(kidId) {
+async function deleteKidProfile(kidId) {
+  const { error } = await sb.from('profiles').delete().eq('id', kidId);
+  if (error) {
+    showToast(`Failed to delete kid: ${error.message}`);
+    return;
+  }
+
   appData.kids = appData.kids.filter((k) => k.id !== kidId);
   appData.tasks = appData.tasks.filter((t) => t.kidId !== kidId);
   appData.claimedRewards = appData.claimedRewards.filter((c) => c.kidId !== kidId);
   const remaining = appData.kids.filter((k) => k.parentId === session.userId);
   session.selectedKidId = remaining.length > 0 ? remaining[0].id : null;
-  saveData();
-  saveSession();
+  saveSelectedKidPreference();
   closeModal();
   renderParentDashboard();
   showToast('Removed kid profile.');
@@ -535,11 +746,22 @@ function copyCurrentKidCredentials() {
   document.body.removeChild(ta);
 }
 
-function adjustKidStars(delta) {
+async function adjustKidStars(delta) {
   const kid = appData.kids.find((k) => k.id === session.selectedKidId);
   if (!kid) return;
-  kid.starBalance = Math.max(0, (kid.starBalance || 0) + delta);
-  saveData();
+  const nextBalance = Math.max(0, (kid.starBalance || 0) + delta);
+
+  const { error } = await sb
+    .from('profiles')
+    .update({ stars: nextBalance })
+    .eq('id', kid.id);
+
+  if (error) {
+    showToast(`Failed to adjust stars: ${error.message}`);
+    return;
+  }
+
+  kid.starBalance = nextBalance;
   renderParentDashboard();
   showToast(`${delta > 0 ? '+' : ''}${delta} ⭐ adjusted for ${kid.name}.`);
 }
@@ -560,7 +782,23 @@ function confirmResetDailyChores() {
   );
 }
 
-function executeResetDailyChores(kidId) {
+async function executeResetDailyChores(kidId) {
+  const { error } = await sb
+    .from('tasks')
+    .update({
+      status: 'todo',
+      photo_url: null,
+      proof_note: '',
+      submitted_at: null,
+      feedback: '',
+    })
+    .eq('kid_id', kidId);
+
+  if (error) {
+    showToast(`Reset failed: ${error.message}`);
+    return;
+  }
+
   appData.tasks.forEach((t) => {
     if (t.kidId === kidId) {
       t.status = 'todo';
@@ -570,7 +808,6 @@ function executeResetDailyChores(kidId) {
       t.feedbackNote = '';
     }
   });
-  saveData();
   closeModal();
   renderParentDashboard();
   showToast('🔄 Daily chores reset! Saved Star Balance preserved.');
@@ -693,7 +930,7 @@ function applySmartKeywordSuggestion() {
   );
 }
 
-function handleCreateTask(event) {
+async function handleCreateTask(event) {
   event.preventDefault();
   const kid = appData.kids.find((k) => k.id === session.selectedKidId);
   if (!kid) return;
@@ -708,8 +945,29 @@ function handleCreateTask(event) {
 
   if (!title) return;
 
+  const { data: inserted, error } = await sb
+    .from('tasks')
+    .insert({
+      parent_id: session.userId,
+      kid_id: kid.id,
+      title,
+      category,
+      is_mandatory: role === 'mandatory',
+      stars,
+      requires_verification: requiresVerification,
+      verification_method: verificationMethod,
+      status: 'todo',
+    })
+    .select()
+    .single();
+
+  if (error) {
+    showToast(`Failed to add chore: ${error.message}`);
+    return;
+  }
+
   appData.tasks.push({
-    id: generateId('task'),
+    id: inserted.id,
     kidId: kid.id,
     title,
     category,
@@ -724,7 +982,6 @@ function handleCreateTask(event) {
     feedbackNote: '',
   });
 
-  saveData();
   document.getElementById('new-task-title').value = '';
   document.getElementById('smart-keyword-banner').classList.add('hidden');
   smartSuggestionMethod = null;
@@ -787,49 +1044,88 @@ function openEditTaskModal(taskId) {
   );
 }
 
-function handleUpdateTask(event, taskId) {
+async function handleUpdateTask(event, taskId) {
   event.preventDefault();
   const task = appData.tasks.find((t) => t.id === taskId);
   if (!task) return;
 
-  task.title = document.getElementById('ed-t-title').value.trim();
-  task.role = document.getElementById('ed-t-role').value;
-  task.stars = task.role === 'mandatory' ? 0 : Math.max(5, parseInt(document.getElementById('ed-t-stars').value, 10) || 10);
-  task.category = document.getElementById('ed-t-cat').value;
-  task.requiresVerification = document.getElementById('ed-t-req').checked;
-  task.verificationMethod = document.getElementById('ed-t-meth').value;
+  const title = document.getElementById('ed-t-title').value.trim();
+  const role = document.getElementById('ed-t-role').value;
+  const stars = role === 'mandatory' ? 0 : Math.max(5, parseInt(document.getElementById('ed-t-stars').value, 10) || 10);
+  const category = document.getElementById('ed-t-cat').value;
+  const requiresVerification = document.getElementById('ed-t-req').checked;
+  const verificationMethod = document.getElementById('ed-t-meth').value;
 
-  saveData();
+  const { error } = await sb
+    .from('tasks')
+    .update({
+      title,
+      is_mandatory: role === 'mandatory',
+      stars,
+      category,
+      requires_verification: requiresVerification,
+      verification_method: verificationMethod,
+    })
+    .eq('id', taskId);
+
+  if (error) {
+    showToast(`Update failed: ${error.message}`);
+    return;
+  }
+
+  task.title = title;
+  task.role = role;
+  task.stars = stars;
+  task.category = category;
+  task.requiresVerification = requiresVerification;
+  task.verificationMethod = verificationMethod;
+
   closeModal();
   renderParentDashboard();
   showToast('Chore updated!');
 }
 
-function deleteTask(taskId) {
+async function deleteTask(taskId) {
+  const { error } = await sb.from('tasks').delete().eq('id', taskId);
+  if (error) {
+    showToast(`Delete failed: ${error.message}`);
+    return;
+  }
+
   appData.tasks = appData.tasks.filter((t) => t.id !== taskId);
-  saveData();
   renderParentDashboard();
   showToast('Chore deleted.');
 }
 
 // --- PENDING APPROVALS QUEUE ACTIONS ---
 
-function approvePendingTask(taskId) {
+async function approvePendingTask(taskId) {
   const task = appData.tasks.find((t) => t.id === taskId);
   if (!task) return;
   const kid = appData.kids.find((k) => k.id === task.kidId);
+
+  const { error } = await sb
+    .from('tasks')
+    .update({ status: 'verified', feedback: '' })
+    .eq('id', taskId);
+
+  if (error) {
+    showToast(`Approval failed: ${error.message}`);
+    return;
+  }
 
   task.status = 'verified';
   task.feedbackNote = '';
 
   if (task.role === 'bonus' && task.stars > 0 && kid) {
-    kid.starBalance = (kid.starBalance || 0) + task.stars;
+    const nextStars = (kid.starBalance || 0) + task.stars;
+    await sb.from('profiles').update({ stars: nextStars }).eq('id', kid.id);
+    kid.starBalance = nextStars;
     showToast(`✅ Approved "${task.title}"! +${task.stars} ⭐ added to ${kid.name}'s wallet!`);
   } else {
     showToast(`✅ Verified Mandatory chore "${task.title}"!`);
   }
 
-  saveData();
   renderParentDashboard();
 }
 
@@ -840,27 +1136,42 @@ function toggleInlineRejectBox(taskId) {
   }
 }
 
-function submitRejectTask(taskId) {
+async function submitRejectTask(taskId) {
   const task = appData.tasks.find((t) => t.id === taskId);
   if (!task) return;
 
   const input = document.getElementById(`reject-note-${taskId}`);
-  const note = input ? input.value.trim() : '';
+  const note = (input ? input.value.trim() : '') || 'Please double-check and try again!';
+
+  const { error } = await sb
+    .from('tasks')
+    .update({
+      status: 'rejected',
+      photo_url: null,
+      proof_note: '',
+      submitted_at: null,
+      feedback: note,
+    })
+    .eq('id', taskId);
+
+  if (error) {
+    showToast(`Could not send back: ${error.message}`);
+    return;
+  }
 
   task.status = 'rejected';
   task.proofImage = null;
   task.proofNote = '';
   task.submittedAt = null;
-  task.feedbackNote = note || 'Please double-check and try again!';
+  task.feedbackNote = note;
 
-  saveData();
   renderParentDashboard();
   showToast('Sent back for redo with feedback.');
 }
 
 // --- REWARD STORE & CLAIMED REWARDS QUEUE ACTIONS ---
 
-function handleCreateReward(event) {
+async function handleCreateReward(event) {
   event.preventDefault();
   const icon = document.getElementById('new-reward-icon').value || '🎁';
   const title = document.getElementById('new-reward-title').value.trim();
@@ -869,8 +1180,25 @@ function handleCreateReward(event) {
 
   if (!title) return;
 
+  const { data: inserted, error } = await sb
+    .from('rewards')
+    .insert({
+      parent_id: session.userId,
+      title,
+      icon,
+      cost,
+      description,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    showToast(`Could not add reward: ${error.message}`);
+    return;
+  }
+
   appData.rewards.push({
-    id: generateId('rew'),
+    id: inserted.id,
     parentId: session.userId,
     title,
     icon,
@@ -878,7 +1206,6 @@ function handleCreateReward(event) {
     description,
   });
 
-  saveData();
   document.getElementById('new-reward-title').value = '';
   document.getElementById('new-reward-desc').value = '';
   renderParentDashboard();
@@ -922,47 +1249,85 @@ function openEditRewardModal(rewardId) {
   );
 }
 
-function handleUpdateReward(event, rewardId) {
+async function handleUpdateReward(event, rewardId) {
   event.preventDefault();
   const rew = appData.rewards.find((r) => r.id === rewardId);
   if (!rew) return;
 
-  rew.icon = document.getElementById('ed-r-icon').value;
-  rew.title = document.getElementById('ed-r-title').value.trim();
-  rew.cost = Math.max(5, parseInt(document.getElementById('ed-r-cost').value, 10) || 25);
-  rew.description = document.getElementById('ed-r-desc').value.trim();
+  const icon = document.getElementById('ed-r-icon').value;
+  const title = document.getElementById('ed-r-title').value.trim();
+  const cost = Math.max(5, parseInt(document.getElementById('ed-r-cost').value, 10) || 25);
+  const description = document.getElementById('ed-r-desc').value.trim();
 
-  saveData();
+  const { error } = await sb
+    .from('rewards')
+    .update({ icon, title, cost, description })
+    .eq('id', rewardId);
+
+  if (error) {
+    showToast(`Update failed: ${error.message}`);
+    return;
+  }
+
+  rew.icon = icon;
+  rew.title = title;
+  rew.cost = cost;
+  rew.description = description;
+
   closeModal();
   renderParentDashboard();
   showToast('Reward updated!');
 }
 
-function deleteReward(rewardId) {
+async function deleteReward(rewardId) {
+  const { error } = await sb.from('rewards').delete().eq('id', rewardId);
+  if (error) {
+    showToast(`Delete failed: ${error.message}`);
+    return;
+  }
+
   appData.rewards = appData.rewards.filter((r) => r.id !== rewardId);
-  saveData();
   renderParentDashboard();
   showToast('Reward removed from store.');
 }
 
-function fulfillClaimedReward(claimId) {
+async function fulfillClaimedReward(claimId) {
   const claim = appData.claimedRewards.find((c) => c.id === claimId);
   if (!claim) return;
+
+  const { error } = await sb
+    .from('redemptions')
+    .update({ status: 'fulfilled' })
+    .eq('id', claimId);
+
+  if (error) {
+    showToast(`Failed to mark fulfilled: ${error.message}`);
+    return;
+  }
+
   claim.status = 'fulfilled';
-  saveData();
   renderParentDashboard();
   showToast(`🎉 Marked "${claim.rewardTitle}" as fulfilled!`);
 }
 
-function refundClaimedReward(claimId) {
+async function refundClaimedReward(claimId) {
   const claim = appData.claimedRewards.find((c) => c.id === claimId);
   if (!claim) return;
   const kid = appData.kids.find((k) => k.id === claim.kidId);
-  if (kid) {
-    kid.starBalance = (kid.starBalance || 0) + claim.cost;
+
+  const { error } = await sb.from('redemptions').delete().eq('id', claimId);
+  if (error) {
+    showToast(`Refund failed: ${error.message}`);
+    return;
   }
+
+  if (kid) {
+    const refundedBalance = (kid.starBalance || 0) + claim.cost;
+    await sb.from('profiles').update({ stars: refundedBalance }).eq('id', kid.id);
+    kid.starBalance = refundedBalance;
+  }
+
   appData.claimedRewards = appData.claimedRewards.filter((c) => c.id !== claimId);
-  saveData();
   renderParentDashboard();
   showToast(`Refunded ${claim.cost} ⭐ back to ${kid ? kid.name : 'kid'}.`);
 }
@@ -971,7 +1336,7 @@ function refundClaimedReward(claimId) {
 // 5. KID ACTIONS: CHORE COMPLETION, PHOTO PROOF UPLOAD & REWARD REDEMPTION
 // =========================================================================
 
-function handleKidChoreAction(taskId) {
+async function handleKidChoreAction(taskId) {
   const task = appData.tasks.find((t) => t.id === taskId);
   if (!task) return;
   const kid = appData.kids.find((k) => k.id === task.kidId);
@@ -987,22 +1352,33 @@ function handleKidChoreAction(taskId) {
     return;
   }
 
-  // Check Gatekeeper state before completing
   const mandatoryBefore = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
   const wasUnlockedBefore = mandatoryBefore.length === 0 || mandatoryBefore.every((t) => t.status === 'verified');
 
   // Case 1: Auto-Verified (requiresVerification === false)
   if (!task.requiresVerification) {
+    const { error } = await sb
+      .from('tasks')
+      .update({ status: 'verified', feedback: '' })
+      .eq('id', task.id);
+
+    if (error) {
+      showToast(`Could not complete task: ${error.message}`);
+      return;
+    }
+
     task.status = 'verified';
     task.feedbackNote = '';
+
     if (task.role === 'bonus' && task.stars > 0) {
-      kid.starBalance = (kid.starBalance || 0) + task.stars;
+      const nextStars = (kid.starBalance || 0) + task.stars;
+      await sb.from('profiles').update({ stars: nextStars }).eq('id', kid.id);
+      kid.starBalance = nextStars;
       showToast(`⭐ Awesome! You earned +${task.stars} ⭐!`);
     } else {
       showToast(`✅ Completed "${task.title}"!`);
     }
 
-    saveData();
     renderKidDashboard();
 
     const mandatoryAfter = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
@@ -1016,10 +1392,20 @@ function handleKidChoreAction(taskId) {
 
   // Case 2: Requires Parent Click Approve
   if (task.verificationMethod === 'approve') {
+    const submittedAt = formatCurrentTime();
+    const { error } = await sb
+      .from('tasks')
+      .update({ status: 'pending', submitted_at: submittedAt, feedback: '' })
+      .eq('id', task.id);
+
+    if (error) {
+      showToast(`Submission failed: ${error.message}`);
+      return;
+    }
+
     task.status = 'pending';
-    task.submittedAt = formatCurrentTime();
+    task.submittedAt = submittedAt;
     task.feedbackNote = '';
-    saveData();
     renderKidDashboard();
     showToast('👍 Sent to your parent for approval!');
     return;
@@ -1060,14 +1446,29 @@ function openKidPendingModal(task) {
   );
 }
 
-function cancelKidSubmission(taskId) {
+async function cancelKidSubmission(taskId) {
   const task = appData.tasks.find((t) => t.id === taskId);
   if (!task) return;
+
+  const { error } = await sb
+    .from('tasks')
+    .update({
+      status: 'todo',
+      photo_url: null,
+      proof_note: '',
+      submitted_at: null,
+    })
+    .eq('id', taskId);
+
+  if (error) {
+    showToast(`Could not cancel: ${error.message}`);
+    return;
+  }
+
   task.status = 'todo';
   task.proofImage = null;
   task.proofNote = '';
   task.submittedAt = null;
-  saveData();
   closeModal();
   renderKidDashboard();
   showToast('Submission cancelled.');
@@ -1075,6 +1476,7 @@ function cancelKidSubmission(taskId) {
 
 function openKidPhotoModal(task) {
   pendingUploadDataUrl = null;
+  pendingUploadBlob = null;
 
   openModal(
     '📷 Upload Photo Proof',
@@ -1109,7 +1511,7 @@ function openKidPhotoModal(task) {
 
       <div class="flex justify-end gap-2 pt-2">
         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
-        <button type="submit" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer">
+        <button type="submit" id="kid-submit-proof-btn" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer">
           Submit Proof 🚀
         </button>
       </div>
@@ -1142,6 +1544,13 @@ function handleKidImageFile(event) {
       canvas.height = h;
       canvas.getContext('2d').drawImage(img, 0, 0, w, h);
       pendingUploadDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      canvas.toBlob(
+        (blob) => {
+          pendingUploadBlob = blob;
+        },
+        'image/jpeg',
+        0.72
+      );
       showKidUploadPreview(pendingUploadDataUrl);
     };
     img.src = e.target.result;
@@ -1159,35 +1568,81 @@ function showKidUploadPreview(dataUrl) {
   `;
 }
 
-function submitKidPhotoProof(event, taskId) {
+async function submitKidPhotoProof(event, taskId) {
   event.preventDefault();
-  if (!pendingUploadDataUrl) {
-    const err = document.getElementById('kid-upload-error');
-    err.textContent = 'Please select a photo before submitting proof.';
-    err.classList.remove('hidden');
+  const errEl = document.getElementById('kid-upload-error');
+  const submitBtn = document.getElementById('kid-submit-proof-btn');
+
+  if (!pendingUploadBlob) {
+    errEl.textContent = 'Please select a photo before submitting proof.';
+    errEl.classList.remove('hidden');
     return;
   }
 
   const task = appData.tasks.find((t) => t.id === taskId);
   if (!task) return;
 
-  task.status = 'pending';
-  task.proofImage = pendingUploadDataUrl;
-  task.proofNote = document.getElementById('kid-upload-note').value.trim();
-  task.submittedAt = formatCurrentTime();
-  task.feedbackNote = '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Uploading...';
+  }
 
-  pendingUploadDataUrl = null;
-  saveData();
-  closeModal();
-  renderKidDashboard();
-  showToast('📷 Photo proof sent to your parent!');
+  try {
+    const filePath = `${session.userId}/${task.id}-${Date.now()}.jpg`;
+    const { error: uploadError } = await sb.storage
+      .from('chore-proofs')
+      .upload(filePath, pendingUploadBlob, { contentType: 'image/jpeg', upsert: true });
+
+    if (uploadError) {
+      errEl.textContent = `Upload failed: ${uploadError.message}`;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const { data: urlData } = sb.storage.from('chore-proofs').getPublicUrl(filePath);
+    const proofNote = document.getElementById('kid-upload-note').value.trim();
+    const submittedAt = formatCurrentTime();
+
+    const { error: updateError } = await sb
+      .from('tasks')
+      .update({
+        status: 'pending',
+        photo_url: urlData.publicUrl,
+        proof_note: proofNote,
+        submitted_at: submittedAt,
+        feedback: '',
+      })
+      .eq('id', task.id);
+
+    if (updateError) {
+      errEl.textContent = `Save failed: ${updateError.message}`;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    task.status = 'pending';
+    task.proofImage = urlData.publicUrl;
+    task.proofNote = proofNote;
+    task.submittedAt = submittedAt;
+    task.feedbackNote = '';
+
+    pendingUploadDataUrl = null;
+    pendingUploadBlob = null;
+    closeModal();
+    renderKidDashboard();
+    showToast('📷 Photo proof sent to your parent!');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit Proof 🚀';
+    }
+  }
 }
 
 /**
  * Redeems a Reward Store item when Gatekeeper is unlocked & balance >= cost
  */
-function redeemStoreReward(rewardId) {
+async function redeemStoreReward(rewardId) {
   const kid = appData.kids.find((k) => k.id === session.userId);
   const reward = appData.rewards.find((r) => r.id === rewardId);
   if (!kid || !reward) return;
@@ -1205,13 +1660,42 @@ function redeemStoreReward(rewardId) {
     return;
   }
 
-  kid.starBalance -= reward.cost;
+  const nextBalance = kid.starBalance - reward.cost;
+
+  const { error: balanceError } = await sb
+    .from('profiles')
+    .update({ stars: nextBalance })
+    .eq('id', kid.id);
+
+  if (balanceError) {
+    showToast(`Could not redeem reward: ${balanceError.message}`);
+    return;
+  }
+
+  const { data: claimRow, error: claimError } = await sb
+    .from('redemptions')
+    .insert({
+      parent_id: kid.parentId,
+      kid_id: kid.id,
+      reward_title: reward.title,
+      reward_icon: reward.icon,
+      cost: reward.cost,
+      status: 'claimed',
+    })
+    .select()
+    .single();
+
+  if (claimError) {
+    showToast(`Reward claim error: ${claimError.message}`);
+    return;
+  }
+
+  kid.starBalance = nextBalance;
   appData.claimedRewards.unshift({
-    id: generateId('claim'),
+    id: claimRow.id,
     kidId: kid.id,
     kidName: kid.name,
     kidAvatar: kid.avatar,
-    rewardId: reward.id,
     rewardTitle: reward.title,
     rewardIcon: reward.icon,
     cost: reward.cost,
@@ -1219,7 +1703,6 @@ function redeemStoreReward(rewardId) {
     status: 'claimed',
   });
 
-  saveData();
   renderKidDashboard();
   launchConfetti();
   showToast(`🎉 Redeemed "${reward.title}" for ${reward.cost} ⭐!`);
@@ -1264,7 +1747,7 @@ function renderParentDashboard() {
   const parent = appData.parents.find((p) => p.id === session.userId);
   if (!parent) return;
 
-  document.getElementById('parent-header-name').textContent = `${parent.name} • ${parent.email}`;
+  document.getElementById('parent-header-name').textContent = `${parent.name}${parent.email ? ` • ${parent.email}` : ''}`;
 
   const myKids = appData.kids.filter((k) => k.parentId === parent.id);
   const myKidIds = myKids.map((k) => k.id);
@@ -1332,7 +1815,7 @@ function renderParentDashboard() {
 
   if (!myKids.some((k) => k.id === session.selectedKidId)) {
     session.selectedKidId = myKids[0].id;
-    saveSession();
+    saveSelectedKidPreference();
   }
 
   const kid = myKids.find((k) => k.id === session.selectedKidId);
@@ -1746,13 +2229,11 @@ function renderKidChoreCard(task) {
   else if (isPending) borderBg = 'bg-amber-50/90 border-amber-300';
   else if (isRejected) borderBg = 'bg-rose-50/60 border-rose-300';
 
-  // Role / Stars Badge
   const rolePill =
     task.role === 'mandatory'
       ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">Must-Do • 0 ⭐</span>`
       : `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">+${task.stars} ⭐</span>`;
 
-  // Verification Microcopy
   let microcopy = '';
   if (task.role === 'bonus') {
     microcopy = !task.requiresVerification
@@ -1768,7 +2249,6 @@ function renderKidChoreCard(task) {
         }</span>`;
   }
 
-  // Action Button
   let btnHtml = '';
   if (isVerified) {
     btnHtml = `<span class="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">Verified ✓</span>`;
@@ -1945,7 +2425,11 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-window.onload = function () {
-  loadState();
+window.onload = async function () {
+  const { data: { session: activeSession } } = await sb.auth.getSession();
+  if (activeSession && activeSession.user) {
+    await syncFamilyState(activeSession.user);
+    subscribeToFamilyRealtime();
+  }
   renderApp();
 };

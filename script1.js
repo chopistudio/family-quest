@@ -1,0 +1,1951 @@
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['Inter', 'sans-serif'],
+        display: ['Fredoka', 'cursive', 'sans-serif'],
+      },
+      colors: {
+        slate: {
+          50: '#fcf9ff',
+          100: '#f7f1fb',
+          200: '#ede4f3',
+          300: '#d8cbe5',
+          400: '#b9a9c9',
+          500: '#91809f',
+          600: '#70617e',
+          700: '#584665',
+          800: '#40344a',
+          900: '#2d2337',
+          950: '#1c1525',
+        },
+        indigo: {
+          50: '#fbf7ff',
+          100: '#f3eaff',
+          200: '#e7d7fc',
+          300: '#d1b9f0',
+          400: '#b99be3',
+          500: '#a17fd4',
+          600: '#8864be',
+          700: '#71519d',
+          800: '#5d437f',
+          900: '#493661',
+          950: '#322447',
+        },
+        violet: {
+          50: '#fbf7ff',
+          100: '#f1e9fc',
+          200: '#e2d3f5',
+          300: '#ccb6eb',
+          400: '#b498e0',
+          500: '#9c7bd1',
+          600: '#8461ba',
+          700: '#6b4e99',
+          800: '#57417d',
+          900: '#43335f',
+          950: '#2e2144',
+        },
+        amber: {
+          50: '#fff8f5',
+          100: '#fdebe5',
+          200: '#fad8ce',
+          300: '#f2bfb4',
+          400: '#e99f97',
+          500: '#a85f74',
+          600: '#934f68',
+          700: '#7d425c',
+          800: '#67364e',
+          900: '#522b40',
+          950: '#3d2031',
+        },
+        orange: {
+          50: '#fff7f3',
+          100: '#ffebe2',
+          200: '#ffd7c5',
+          300: '#ffc0a3',
+          400: '#ffa780',
+          500: '#d77861',
+          600: '#bd634f',
+          700: '#a25041',
+          800: '#844135',
+          900: '#69352d',
+          950: '#4e2822',
+        },
+        sky: {
+          50: '#f4faff',
+          100: '#e5f3ff',
+          200: '#cde7ff',
+          300: '#add8fa',
+          400: '#8bc5ee',
+          500: '#68b0dd',
+          600: '#4c9ac7',
+          700: '#397da5',
+          800: '#306785',
+          900: '#28556c',
+          950: '#1b3949',
+        },
+        rose: {
+          50: '#fff5f7',
+          100: '#ffe5ec',
+          200: '#ffd0de',
+          300: '#ffabc5',
+          400: '#f687ab',
+          500: '#df648b',
+          600: '#c94e78',
+          700: '#aa3e65',
+          800: '#8b3252',
+          900: '#6d2944',
+          950: '#4a1a30',
+        },
+        emerald: {
+          50: '#f1f8f3',
+          100: '#ddeee2',
+          200: '#c3e0cc',
+          300: '#9ccbaa',
+          400: '#76b78a',
+          500: '#549d6d',
+          600: '#3f8259',
+          700: '#326a49',
+          800: '#28543b',
+          900: '#1f4230',
+          950: '#132a1d',
+        },
+      },
+    },
+  },
+};
+
+// =========================================================================
+// 1. CONSTANTS & STORAGE KEYS
+// =========================================================================
+const STORAGE_KEY = 'familyquest_v3_data';
+const SESSION_KEY = 'familyquest_v3_session';
+
+const KID_AVATARS = ['🦊', '🦁', '🚀', '🎨', '⚽', '🦄', '🎮'];
+const REWARD_ICONS = ['🎮', '📺', '🍦', '🎬', '🍕', '🚲', '🧸', '💵'];
+const CATEGORIES = ['Morning', 'After School', 'Before Bedtime', 'Anytime of the day'];
+const CATEGORY_EMOJIS = {
+  Morning: '🌅',
+  'After School': '🏫',
+  'Before Bedtime': '🌙',
+  'Anytime of the day': '☀️',
+};
+
+function getCategoryDisplay(category) {
+  const emoji = CATEGORY_EMOJIS[category];
+  return emoji ? `${emoji} ${category}` : category;
+}
+
+const PHOTO_KEYWORDS = ['vacuum', 'clean', 'wash', 'bed', 'tidy', 'room', 'dishes', 'car', 'floor', 'trash'];
+const APPROVE_KEYWORDS = ['homework', 'read', 'practice', 'study', 'math', 'piano', 'kind'];
+
+function createEmptyData() {
+  return {
+    parents: [],
+    kids: [],
+    tasks: [],
+    rewards: [],
+    claimedRewards: [],
+  };
+}
+
+let appData = createEmptyData();
+
+let session = null; // { role: 'parent' | 'kid', userId: string, selectedKidId?: string }
+let overviewPwdVisible = false;
+let smartSuggestionMethod = null;
+let pendingUploadDataUrl = null;
+
+function generateId(prefix = 'id') {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      appData = JSON.parse(raw);
+    } else {
+      appData = createEmptyData();
+      saveData();
+    }
+    const rawSession = localStorage.getItem(SESSION_KEY);
+    if (rawSession) {
+      session = JSON.parse(rawSession);
+    }
+  } catch (e) {
+    console.error('Failed to load state:', e);
+    appData = createEmptyData();
+  }
+}
+
+function saveData() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+  } catch (e) {
+    console.error('Failed to save state:', e);
+    showToast('Storage limit reached. Remove some saved items and try again.');
+  }
+}
+
+function saveSession() {
+  try {
+    if (session) {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch (e) {
+    console.error('Failed to save session:', e);
+  }
+}
+
+// =========================================================================
+// 2. AUTHENTICATION
+// =========================================================================
+
+function switchParentAuthTab(tab) {
+  const signinForm = document.getElementById('form-parent-signin');
+  const signupForm = document.getElementById('form-parent-signup');
+  const signinTab = document.getElementById('tab-parent-signin');
+  const signupTab = document.getElementById('tab-parent-signup');
+
+  document.getElementById('parent-signin-error').classList.add('hidden');
+  document.getElementById('parent-signup-error').classList.add('hidden');
+
+  if (tab === 'signin') {
+    signinForm.classList.remove('hidden');
+    signupForm.classList.add('hidden');
+    signinTab.className = 'py-2.5 px-4 rounded-xl text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm cursor-pointer';
+    signupTab.className = 'py-2.5 px-4 rounded-xl text-sm font-semibold transition-all text-slate-600 hover:text-slate-900 cursor-pointer';
+  } else {
+    signinForm.classList.add('hidden');
+    signupForm.classList.remove('hidden');
+    signupTab.className = 'py-2.5 px-4 rounded-xl text-sm font-semibold transition-all bg-white text-indigo-600 shadow-sm cursor-pointer';
+    signinTab.className = 'py-2.5 px-4 rounded-xl text-sm font-semibold transition-all text-slate-600 hover:text-slate-900 cursor-pointer';
+  }
+}
+
+function handleParentSignIn(event) {
+  event.preventDefault();
+  const email = document.getElementById('signin-email').value.trim().toLowerCase();
+  const password = document.getElementById('signin-password').value;
+  const errEl = document.getElementById('parent-signin-error');
+
+  const parent = appData.parents.find(
+    (p) => p.email.toLowerCase() === email && p.password === password
+  );
+
+  if (!parent) {
+    errEl.textContent = 'Invalid email or password. Create an account if you are new here.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  errEl.classList.add('hidden');
+  const kids = appData.kids.filter((k) => k.parentId === parent.id);
+  session = {
+    role: 'parent',
+    userId: parent.id,
+    selectedKidId: kids.length > 0 ? kids[0].id : null,
+  };
+  saveSession();
+  showToast(`Welcome back, ${parent.name}!`);
+  renderApp();
+}
+
+function handleParentSignUp(event) {
+  event.preventDefault();
+  const name = document.getElementById('signup-name').value.trim();
+  const email = document.getElementById('signup-email').value.trim().toLowerCase();
+  const password = document.getElementById('signup-password').value;
+  const errEl = document.getElementById('parent-signup-error');
+
+  if (appData.parents.some((p) => p.email.toLowerCase() === email)) {
+    errEl.textContent = 'An account with that email already exists. Please sign in.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  const newParent = {
+    id: generateId('parent'),
+    name,
+    email,
+    password,
+  };
+  appData.parents.push(newParent);
+  saveData();
+
+  session = {
+    role: 'parent',
+    userId: newParent.id,
+    selectedKidId: null,
+  };
+  saveSession();
+  event.target.reset();
+  showToast('Parent account created! Add a kid profile to get started.');
+  renderApp();
+}
+
+function handleKidSignIn(event) {
+  event.preventDefault();
+  const username = document.getElementById('kid-login-username').value.trim().toLowerCase();
+  const password = document.getElementById('kid-login-password').value;
+  const errEl = document.getElementById('kid-signin-error');
+
+  const kid = appData.kids.find(
+    (k) => k.username.toLowerCase() === username && k.password === password
+  );
+
+  if (!kid) {
+    errEl.textContent = 'Username or password did not match. Ask your parent to double-check!';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  errEl.classList.add('hidden');
+  session = {
+    role: 'kid',
+    userId: kid.id,
+  };
+  saveSession();
+  showToast(`Welcome to Kid Zone, ${kid.name}!`);
+  renderApp();
+}
+
+function logout() {
+  session = null;
+  overviewPwdVisible = false;
+  saveSession();
+  renderApp();
+  showToast('Signed out.');
+}
+
+// =========================================================================
+// 3. PARENT ACTIONS: KID ACCOUNTS, STAR ADJUSTMENTS & DAILY CHORE RESET
+// =========================================================================
+
+function selectKidTab(kidId) {
+  session.selectedKidId = kidId;
+  overviewPwdVisible = false;
+  saveSession();
+  renderParentDashboard();
+}
+
+function openAddKidModal() {
+  const avatarBtns = KID_AVATARS.map(
+    (em, idx) =>
+      `<button type="button" onclick="document.getElementById('modal-kid-avatar').value='${em}'; document.querySelectorAll('.m-av-btn').forEach(b=>b.classList.remove('ring-2','ring-indigo-600','bg-indigo-50')); this.classList.add('ring-2','ring-indigo-600','bg-indigo-50');"
+        class="m-av-btn w-9 h-9 rounded-xl border border-slate-200 text-lg flex items-center justify-center cursor-pointer ${idx === 0 ? 'ring-2 ring-indigo-600 bg-indigo-50' : ''}">${em}</button>`
+  ).join('');
+
+  openModal(
+    'Create Kid Account',
+    `<form onsubmit="handleCreateKid(event)" class="space-y-4">
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Choose Avatar</label>
+        <div class="flex gap-1.5">${avatarBtns}</div>
+        <input type="hidden" id="modal-kid-avatar" value="${KID_AVATARS[0]}" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Child's Name</label>
+        <input id="modal-kid-name" type="text" required placeholder="e.g., Maya" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Username</label>
+          <input id="modal-kid-username" type="text" required placeholder="e.g., maya" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Password</label>
+          <input id="modal-kid-password" type="text" required placeholder="e.g., 1234" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Starting Star Balance ⭐</label>
+        <input id="modal-kid-stars" type="number" min="0" max="5000" value="0" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+      </div>
+      <p id="modal-kid-error" class="hidden text-xs text-rose-600 font-semibold"></p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+        <button type="submit" class="px-5 py-2 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer">Create Account</button>
+      </div>
+    </form>`
+  );
+}
+
+function handleCreateKid(event) {
+  event.preventDefault();
+  const name = document.getElementById('modal-kid-name').value.trim();
+  const username = document.getElementById('modal-kid-username').value.trim().toLowerCase();
+  const password = document.getElementById('modal-kid-password').value.trim();
+  const avatar = document.getElementById('modal-kid-avatar').value || '🦊';
+  const starBalance = Math.max(0, parseInt(document.getElementById('modal-kid-stars').value, 10) || 0);
+  const errEl = document.getElementById('modal-kid-error');
+
+  if (/\s/.test(username)) {
+    errEl.textContent = 'Username cannot contain spaces.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  if (appData.kids.some((k) => k.username.toLowerCase() === username)) {
+    errEl.textContent = `Username "${username}" is already in use.`;
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  const newKid = {
+    id: generateId('kid'),
+    parentId: session.userId,
+    name,
+    username,
+    password,
+    avatar,
+    starBalance,
+  };
+  appData.kids.push(newKid);
+  session.selectedKidId = newKid.id;
+  saveData();
+  saveSession();
+  closeModal();
+  renderParentDashboard();
+  showToast(`Created account for ${name}!`);
+}
+
+function openEditCurrentKidModal() {
+  const kid = appData.kids.find((k) => k.id === session.selectedKidId);
+  if (!kid) return;
+
+  const opts = KID_AVATARS.map(
+    (em) => `<option value="${em}" ${kid.avatar === em ? 'selected' : ''}>${em}</option>`
+  ).join('');
+
+  openModal(
+    `Edit ${kid.name}'s Profile`,
+    `<form onsubmit="handleUpdateKid(event, '${kid.id}')" class="space-y-4">
+      <div class="grid grid-cols-4 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Avatar</label>
+          <select id="edit-kid-av" class="w-full px-2.5 py-2.5 rounded-xl border border-slate-300 text-lg bg-white">${opts}</select>
+        </div>
+        <div class="col-span-3">
+          <label class="block text-xs font-bold text-slate-600 mb-1">Name</label>
+          <input id="edit-kid-nm" type="text" required value="${escapeHtml(kid.name)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Username</label>
+          <input id="edit-kid-un" type="text" required value="${escapeHtml(kid.username)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Password</label>
+          <input id="edit-kid-pw" type="text" required value="${escapeHtml(kid.password)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+      </div>
+      <p id="edit-kid-err" class="hidden text-xs text-rose-600 font-semibold"></p>
+      <div class="flex items-center justify-between pt-2">
+        <button type="button" onclick="openDeleteKidConfirmation('${kid.id}')" class="text-xs font-bold text-rose-600 hover:underline cursor-pointer">Delete Child</button>
+        <div class="flex gap-2">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 text-white cursor-pointer">Save</button>
+        </div>
+      </div>
+    </form>`
+  );
+}
+
+function handleUpdateKid(event, kidId) {
+  event.preventDefault();
+  const kid = appData.kids.find((k) => k.id === kidId);
+  if (!kid) return;
+
+  const name = document.getElementById('edit-kid-nm').value.trim();
+  const username = document.getElementById('edit-kid-un').value.trim().toLowerCase();
+  const password = document.getElementById('edit-kid-pw').value.trim();
+  const avatar = document.getElementById('edit-kid-av').value;
+  const errEl = document.getElementById('edit-kid-err');
+
+  if (appData.kids.some((k) => k.id !== kidId && k.username.toLowerCase() === username)) {
+    errEl.textContent = 'Username already taken.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  kid.name = name;
+  kid.username = username;
+  kid.password = password;
+  kid.avatar = avatar;
+  saveData();
+  closeModal();
+  renderParentDashboard();
+  showToast('Updated profile!');
+}
+
+function openDeleteKidConfirmation(kidId) {
+  const kid = appData.kids.find((k) => k.id === kidId);
+  if (!kid) return;
+
+  openModal(
+    'Delete Kid?',
+    `<div class="space-y-4">
+      <p class="text-sm text-slate-700">
+        Delete <strong>${escapeHtml(kid.name)}</strong>? This also removes their chores and reward claims.
+      </p>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+        <button type="button" onclick="deleteKidProfile('${kid.id}')" class="px-4 py-2 rounded-xl text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer">Delete Kid</button>
+      </div>
+    </div>`
+  );
+}
+
+function deleteKidProfile(kidId) {
+  appData.kids = appData.kids.filter((k) => k.id !== kidId);
+  appData.tasks = appData.tasks.filter((t) => t.kidId !== kidId);
+  appData.claimedRewards = appData.claimedRewards.filter((c) => c.kidId !== kidId);
+  const remaining = appData.kids.filter((k) => k.parentId === session.userId);
+  session.selectedKidId = remaining.length > 0 ? remaining[0].id : null;
+  saveData();
+  saveSession();
+  closeModal();
+  renderParentDashboard();
+  showToast('Removed kid profile.');
+}
+
+function toggleOverviewPassword() {
+  overviewPwdVisible = !overviewPwdVisible;
+  renderParentDashboard();
+}
+
+function copyCurrentKidCredentials() {
+  const kid = appData.kids.find((k) => k.id === session.selectedKidId);
+  if (!kid) return;
+  const text = `FamilyQuest Kid Login — Username: ${kid.username} | Password: ${kid.password}`;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+    showToast('Copied kid username & password!');
+  } catch (e) {
+    showToast('Unable to copy.');
+  }
+  document.body.removeChild(ta);
+}
+
+function adjustKidStars(delta) {
+  const kid = appData.kids.find((k) => k.id === session.selectedKidId);
+  if (!kid) return;
+  kid.starBalance = Math.max(0, (kid.starBalance || 0) + delta);
+  saveData();
+  renderParentDashboard();
+  showToast(`${delta > 0 ? '+' : ''}${delta} ⭐ adjusted for ${kid.name}.`);
+}
+
+function confirmResetDailyChores() {
+  const kid = appData.kids.find((k) => k.id === session.selectedKidId);
+  if (!kid) return;
+  openModal(
+    `Reset Daily Chores for ${kid.name}?`,
+    `<p class="text-sm text-slate-600">All Mandatory and Bonus chores for <strong>${escapeHtml(kid.name)}</strong> will reset back to <strong>To-Do</strong> for a new day/cycle.</p>
+     <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold">
+       ⭐ ${escapeHtml(kid.name)}'s saved wallet balance (<strong>${kid.starBalance} ⭐</strong>) will remain untouched!
+     </div>
+     <div class="flex justify-end gap-2 pt-2">
+       <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+       <button type="button" onclick="executeResetDailyChores('${kid.id}')" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer">Reset Chores</button>
+     </div>`
+  );
+}
+
+function executeResetDailyChores(kidId) {
+  appData.tasks.forEach((t) => {
+    if (t.kidId === kidId) {
+      t.status = 'todo';
+      t.proofImage = null;
+      t.proofNote = '';
+      t.submittedAt = null;
+      t.feedbackNote = '';
+    }
+  });
+  saveData();
+  closeModal();
+  renderParentDashboard();
+  showToast('🔄 Daily chores reset! Saved Star Balance preserved.');
+}
+
+// =========================================================================
+// 4. PARENT ACTIONS: CHORE CREATOR, VERIFICATION QUEUE & REWARD STORE
+// =========================================================================
+
+function selectTaskRole(role) {
+  document.getElementById('new-task-role').value = role;
+  const mandCard = document.getElementById('role-card-mandatory');
+  const bonusCard = document.getElementById('role-card-bonus');
+  const starBox = document.getElementById('star-reward-box');
+  const starInput = document.getElementById('new-task-stars');
+  const starHint = document.getElementById('star-reward-hint');
+  const quickBtns = document.querySelectorAll('.star-quick-btn');
+
+  if (role === 'mandatory') {
+    mandCard.className = 'text-left p-3.5 rounded-2xl border-2 border-indigo-600 bg-indigo-50/60 transition cursor-pointer';
+    bonusCard.className = 'text-left p-3.5 rounded-2xl border-2 border-slate-200 bg-white hover:border-amber-300 transition cursor-pointer';
+    starBox.classList.add('opacity-60');
+    starInput.value = '0';
+    starInput.disabled = true;
+    starInput.classList.add('bg-slate-100');
+    starHint.textContent = 'Locked at 0 ⭐ for Mandatory Gatekeeper duties';
+    quickBtns.forEach((b) => (b.disabled = true));
+  } else {
+    bonusCard.className = 'text-left p-3.5 rounded-2xl border-2 border-amber-500 bg-amber-50/60 transition cursor-pointer';
+    mandCard.className = 'text-left p-3.5 rounded-2xl border-2 border-slate-200 bg-white hover:border-indigo-300 transition cursor-pointer';
+    starBox.classList.remove('opacity-60');
+    starInput.disabled = false;
+    starInput.classList.remove('bg-slate-100');
+    if (parseInt(starInput.value, 10) <= 0) {
+      starInput.value = '20';
+    }
+    starHint.textContent = 'Stars earned when this Bonus chore is verified';
+    quickBtns.forEach((b) => (b.disabled = false));
+  }
+}
+
+function setTaskStarQuick(val) {
+  const input = document.getElementById('new-task-stars');
+  if (!input.disabled) {
+    input.value = String(val);
+  }
+}
+
+function toggleTaskVerification(forceState) {
+  const hidden = document.getElementById('new-task-requires-ver');
+  const next = typeof forceState === 'boolean' ? forceState : hidden.value !== 'true';
+  hidden.value = String(next);
+
+  const btn = document.getElementById('btn-toggle-verification');
+  const knob = document.getElementById('knob-toggle-verification');
+  const subtext = document.getElementById('ver-toggle-subtext');
+  const cards = document.getElementById('ver-method-cards');
+
+  btn.setAttribute('aria-checked', String(next));
+  if (next) {
+    btn.classList.remove('bg-slate-300');
+    btn.classList.add('bg-indigo-600');
+    knob.classList.remove('translate-x-0');
+    knob.classList.add('translate-x-5');
+    subtext.textContent = 'ON — Parent verification required before credit/stars are granted';
+    subtext.className = 'text-xs font-semibold text-indigo-700';
+    cards.classList.remove('hidden');
+  } else {
+    btn.classList.add('bg-slate-300');
+    btn.classList.remove('bg-indigo-600');
+    knob.classList.add('translate-x-0');
+    knob.classList.remove('translate-x-5');
+    subtext.textContent = 'OFF — Kid checks off directly (auto-verified)';
+    subtext.className = 'text-xs text-slate-500';
+    cards.classList.add('hidden');
+  }
+}
+
+function selectTaskVerMethod(method) {
+  document.getElementById('new-task-ver-method').value = method;
+  const appCard = document.getElementById('ver-card-approve');
+  const phoCard = document.getElementById('ver-card-photo');
+
+  if (method === 'approve') {
+    appCard.className = 'text-left p-3 rounded-xl border-2 border-indigo-600 bg-indigo-50/50 transition cursor-pointer flex items-start gap-2.5';
+    phoCard.className = 'text-left p-3 rounded-xl border-2 border-slate-200 bg-white hover:border-indigo-300 transition cursor-pointer flex items-start gap-2.5';
+  } else {
+    phoCard.className = 'text-left p-3 rounded-xl border-2 border-indigo-600 bg-indigo-50/50 transition cursor-pointer flex items-start gap-2.5';
+    appCard.className = 'text-left p-3 rounded-xl border-2 border-slate-200 bg-white hover:border-indigo-300 transition cursor-pointer flex items-start gap-2.5';
+  }
+}
+
+function handleTaskTitleSmartCheck(val) {
+  const lower = val.toLowerCase();
+  const banner = document.getElementById('smart-keyword-banner');
+  const textEl = document.getElementById('smart-keyword-text');
+  smartSuggestionMethod = null;
+
+  if (PHOTO_KEYWORDS.some((kw) => lower.includes(kw))) {
+    smartSuggestionMethod = 'photo';
+    textEl.innerHTML = '💡 Smart Tip: Visual chore detected — <strong>Upload Picture Proof</strong> recommended.';
+    banner.classList.remove('hidden');
+  } else if (APPROVE_KEYWORDS.some((kw) => lower.includes(kw))) {
+    smartSuggestionMethod = 'approve';
+    textEl.innerHTML = '💡 Smart Tip: Activity detected — <strong>Parent Click Approve</strong> recommended.';
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+function applySmartKeywordSuggestion() {
+  if (!smartSuggestionMethod) return;
+  toggleTaskVerification(true);
+  selectTaskVerMethod(smartSuggestionMethod);
+  showToast(
+    smartSuggestionMethod === 'photo'
+      ? 'Applied: Upload Picture Proof'
+      : 'Applied: Parent Click Approve'
+  );
+}
+
+function handleCreateTask(event) {
+  event.preventDefault();
+  const kid = appData.kids.find((k) => k.id === session.selectedKidId);
+  if (!kid) return;
+
+  const title = document.getElementById('new-task-title').value.trim();
+  const category = document.getElementById('new-task-category').value;
+  const role = document.getElementById('new-task-role').value;
+  const rawStars = parseInt(document.getElementById('new-task-stars').value, 10) || 0;
+  const stars = role === 'mandatory' ? 0 : Math.max(5, rawStars);
+  const requiresVerification = document.getElementById('new-task-requires-ver').value === 'true';
+  const verificationMethod = document.getElementById('new-task-ver-method').value || 'approve';
+
+  if (!title) return;
+
+  appData.tasks.push({
+    id: generateId('task'),
+    kidId: kid.id,
+    title,
+    category,
+    role,
+    stars,
+    requiresVerification,
+    verificationMethod,
+    status: 'todo',
+    proofImage: null,
+    proofNote: '',
+    submittedAt: null,
+    feedbackNote: '',
+  });
+
+  saveData();
+  document.getElementById('new-task-title').value = '';
+  document.getElementById('smart-keyword-banner').classList.add('hidden');
+  smartSuggestionMethod = null;
+  renderParentDashboard();
+  showToast(`Added ${role === 'mandatory' ? 'Mandatory' : 'Bonus'} chore!`);
+}
+
+function openEditTaskModal(taskId) {
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+
+  const catOpts = CATEGORIES.map(
+    (c) => `<option value="${c}" ${task.category === c ? 'selected' : ''}>${getCategoryDisplay(c)}</option>`
+  ).join('');
+
+  openModal(
+    'Edit Chore',
+    `<form onsubmit="handleUpdateTask(event, '${task.id}')" class="space-y-4">
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Chore Title</label>
+        <input id="ed-t-title" type="text" required value="${escapeHtml(task.title)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Role</label>
+          <select id="ed-t-role" onchange="document.getElementById('ed-t-stars').disabled = (this.value === 'mandatory'); if(this.value==='mandatory') document.getElementById('ed-t-stars').value=0;"
+            class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white">
+            <option value="mandatory" ${task.role === 'mandatory' ? 'selected' : ''}>🛡️ Mandatory (0 ⭐)</option>
+            <option value="bonus" ${task.role === 'bonus' ? 'selected' : ''}>⭐ Bonus (+Stars)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Star Value ⭐</label>
+          <input id="ed-t-stars" type="number" min="0" max="500" value="${task.stars}" ${task.role === 'mandatory' ? 'disabled' : ''}
+            class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Category</label>
+        <select id="ed-t-cat" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white">${catOpts}</select>
+      </div>
+      <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <label class="flex items-center justify-between cursor-pointer">
+          <span class="text-sm font-bold text-slate-800">Requires Parent Verification?</span>
+          <input id="ed-t-req" type="checkbox" ${task.requiresVerification ? 'checked' : ''}
+            onchange="document.getElementById('ed-t-meth-box').classList.toggle('hidden', !this.checked)" class="w-5 h-5" />
+        </label>
+        <div id="ed-t-meth-box" class="${task.requiresVerification ? '' : 'hidden'} pt-2 border-t border-slate-200">
+          <select id="ed-t-meth" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+            <option value="approve" ${task.verificationMethod === 'approve' ? 'selected' : ''}>✅ Parent Click Approve</option>
+            <option value="photo" ${task.verificationMethod === 'photo' ? 'selected' : ''}>📷 Upload Picture Proof</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+        <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 text-white cursor-pointer">Save Changes</button>
+      </div>
+    </form>`
+  );
+}
+
+function handleUpdateTask(event, taskId) {
+  event.preventDefault();
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+
+  task.title = document.getElementById('ed-t-title').value.trim();
+  task.role = document.getElementById('ed-t-role').value;
+  task.stars = task.role === 'mandatory' ? 0 : Math.max(5, parseInt(document.getElementById('ed-t-stars').value, 10) || 10);
+  task.category = document.getElementById('ed-t-cat').value;
+  task.requiresVerification = document.getElementById('ed-t-req').checked;
+  task.verificationMethod = document.getElementById('ed-t-meth').value;
+
+  saveData();
+  closeModal();
+  renderParentDashboard();
+  showToast('Chore updated!');
+}
+
+function deleteTask(taskId) {
+  appData.tasks = appData.tasks.filter((t) => t.id !== taskId);
+  saveData();
+  renderParentDashboard();
+  showToast('Chore deleted.');
+}
+
+// --- PENDING APPROVALS QUEUE ACTIONS ---
+
+function approvePendingTask(taskId) {
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+  const kid = appData.kids.find((k) => k.id === task.kidId);
+
+  task.status = 'verified';
+  task.feedbackNote = '';
+
+  if (task.role === 'bonus' && task.stars > 0 && kid) {
+    kid.starBalance = (kid.starBalance || 0) + task.stars;
+    showToast(`✅ Approved "${task.title}"! +${task.stars} ⭐ added to ${kid.name}'s wallet!`);
+  } else {
+    showToast(`✅ Verified Mandatory chore "${task.title}"!`);
+  }
+
+  saveData();
+  renderParentDashboard();
+}
+
+function toggleInlineRejectBox(taskId) {
+  const box = document.getElementById(`reject-inline-${taskId}`);
+  if (box) {
+    box.classList.toggle('hidden');
+  }
+}
+
+function submitRejectTask(taskId) {
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+
+  const input = document.getElementById(`reject-note-${taskId}`);
+  const note = input ? input.value.trim() : '';
+
+  task.status = 'rejected';
+  task.proofImage = null;
+  task.proofNote = '';
+  task.submittedAt = null;
+  task.feedbackNote = note || 'Please double-check and try again!';
+
+  saveData();
+  renderParentDashboard();
+  showToast('Sent back for redo with feedback.');
+}
+
+// --- REWARD STORE & CLAIMED REWARDS QUEUE ACTIONS ---
+
+function handleCreateReward(event) {
+  event.preventDefault();
+  const icon = document.getElementById('new-reward-icon').value || '🎁';
+  const title = document.getElementById('new-reward-title').value.trim();
+  const cost = Math.max(5, parseInt(document.getElementById('new-reward-cost').value, 10) || 25);
+  const description = document.getElementById('new-reward-desc').value.trim();
+
+  if (!title) return;
+
+  appData.rewards.push({
+    id: generateId('rew'),
+    parentId: session.userId,
+    title,
+    icon,
+    cost,
+    description,
+  });
+
+  saveData();
+  document.getElementById('new-reward-title').value = '';
+  document.getElementById('new-reward-desc').value = '';
+  renderParentDashboard();
+  showToast(`Added "${title}" (${cost} ⭐) to Reward Store!`);
+}
+
+function openEditRewardModal(rewardId) {
+  const rew = appData.rewards.find((r) => r.id === rewardId);
+  if (!rew) return;
+
+  const iconOpts = REWARD_ICONS.map(
+    (ic) => `<option value="${ic}" ${rew.icon === ic ? 'selected' : ''}>${ic}</option>`
+  ).join('');
+
+  openModal(
+    'Edit Store Reward',
+    `<form onsubmit="handleUpdateReward(event, '${rew.id}')" class="space-y-4">
+      <div class="grid grid-cols-4 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Icon</label>
+          <select id="ed-r-icon" class="w-full px-2.5 py-2.5 rounded-xl border border-slate-300 text-lg bg-white">${iconOpts}</select>
+        </div>
+        <div class="col-span-3">
+          <label class="block text-xs font-bold text-slate-600 mb-1">Reward Title</label>
+          <input id="ed-r-title" type="text" required value="${escapeHtml(rew.title)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Star Cost ⭐</label>
+        <input id="ed-r-cost" type="number" min="5" max="1000" required value="${rew.cost}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">Description</label>
+        <input id="ed-r-desc" type="text" value="${escapeHtml(rew.description || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+        <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-amber-500 text-white cursor-pointer">Save Reward</button>
+      </div>
+    </form>`
+  );
+}
+
+function handleUpdateReward(event, rewardId) {
+  event.preventDefault();
+  const rew = appData.rewards.find((r) => r.id === rewardId);
+  if (!rew) return;
+
+  rew.icon = document.getElementById('ed-r-icon').value;
+  rew.title = document.getElementById('ed-r-title').value.trim();
+  rew.cost = Math.max(5, parseInt(document.getElementById('ed-r-cost').value, 10) || 25);
+  rew.description = document.getElementById('ed-r-desc').value.trim();
+
+  saveData();
+  closeModal();
+  renderParentDashboard();
+  showToast('Reward updated!');
+}
+
+function deleteReward(rewardId) {
+  appData.rewards = appData.rewards.filter((r) => r.id !== rewardId);
+  saveData();
+  renderParentDashboard();
+  showToast('Reward removed from store.');
+}
+
+function fulfillClaimedReward(claimId) {
+  const claim = appData.claimedRewards.find((c) => c.id === claimId);
+  if (!claim) return;
+  claim.status = 'fulfilled';
+  saveData();
+  renderParentDashboard();
+  showToast(`🎉 Marked "${claim.rewardTitle}" as fulfilled!`);
+}
+
+function refundClaimedReward(claimId) {
+  const claim = appData.claimedRewards.find((c) => c.id === claimId);
+  if (!claim) return;
+  const kid = appData.kids.find((k) => k.id === claim.kidId);
+  if (kid) {
+    kid.starBalance = (kid.starBalance || 0) + claim.cost;
+  }
+  appData.claimedRewards = appData.claimedRewards.filter((c) => c.id !== claimId);
+  saveData();
+  renderParentDashboard();
+  showToast(`Refunded ${claim.cost} ⭐ back to ${kid ? kid.name : 'kid'}.`);
+}
+
+// =========================================================================
+// 5. KID ACTIONS: CHORE COMPLETION, PHOTO PROOF UPLOAD & REWARD REDEMPTION
+// =========================================================================
+
+function handleKidChoreAction(taskId) {
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+  const kid = appData.kids.find((k) => k.id === task.kidId);
+  if (!kid) return;
+
+  if (task.status === 'verified') {
+    showToast('⭐ Already verified!');
+    return;
+  }
+
+  if (task.status === 'pending') {
+    openKidPendingModal(task);
+    return;
+  }
+
+  // Check Gatekeeper state before completing
+  const mandatoryBefore = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
+  const wasUnlockedBefore = mandatoryBefore.length === 0 || mandatoryBefore.every((t) => t.status === 'verified');
+
+  // Case 1: Auto-Verified (requiresVerification === false)
+  if (!task.requiresVerification) {
+    task.status = 'verified';
+    task.feedbackNote = '';
+    if (task.role === 'bonus' && task.stars > 0) {
+      kid.starBalance = (kid.starBalance || 0) + task.stars;
+      showToast(`⭐ Awesome! You earned +${task.stars} ⭐!`);
+    } else {
+      showToast(`✅ Completed "${task.title}"!`);
+    }
+
+    saveData();
+    renderKidDashboard();
+
+    const mandatoryAfter = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
+    const isUnlockedNow = mandatoryAfter.length > 0 && mandatoryAfter.every((t) => t.status === 'verified');
+    if (isUnlockedNow && !wasUnlockedBefore) {
+      launchConfetti();
+      showToast('🔓 All Must-Dos complete! Reward Store Unlocked!');
+    }
+    return;
+  }
+
+  // Case 2: Requires Parent Click Approve
+  if (task.verificationMethod === 'approve') {
+    task.status = 'pending';
+    task.submittedAt = formatCurrentTime();
+    task.feedbackNote = '';
+    saveData();
+    renderKidDashboard();
+    showToast('👍 Sent to your parent for approval!');
+    return;
+  }
+
+  // Case 3: Requires Photo Proof Upload
+  if (task.verificationMethod === 'photo') {
+    openKidPhotoModal(task);
+  }
+}
+
+function openKidPendingModal(task) {
+  const imgHtml =
+    task.verificationMethod === 'photo' && task.proofImage
+      ? `<div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-900">
+           <img src="${task.proofImage}" alt="Submitted proof" class="w-full max-h-52 object-contain mx-auto" />
+         </div>`
+      : '';
+
+  openModal(
+    'Waiting for Parent Approval',
+    `<div class="space-y-4">
+      <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-sm">
+        ⏳ You submitted <strong>"${escapeHtml(task.title)}"</strong>${task.submittedAt ? ` (${task.submittedAt})` : ''}. Your parent will review it soon!
+      </div>
+      ${imgHtml}
+      <div class="flex justify-between items-center pt-2">
+        <button type="button" onclick="cancelKidSubmission('${task.id}')"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 cursor-pointer">
+          Cancel Submission
+        </button>
+        <button type="button" onclick="closeModal()"
+          class="px-4 py-2 rounded-xl text-sm font-bold bg-slate-900 text-white cursor-pointer">
+          Close
+        </button>
+      </div>
+    </div>`
+  );
+}
+
+function cancelKidSubmission(taskId) {
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+  task.status = 'todo';
+  task.proofImage = null;
+  task.proofNote = '';
+  task.submittedAt = null;
+  saveData();
+  closeModal();
+  renderKidDashboard();
+  showToast('Submission cancelled.');
+}
+
+function openKidPhotoModal(task) {
+  pendingUploadDataUrl = null;
+
+  openModal(
+    '📷 Upload Photo Proof',
+    `<form onsubmit="submitKidPhotoProof(event, '${task.id}')" class="space-y-4">
+      <div class="p-3 rounded-2xl bg-indigo-50 border border-indigo-100">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
+          ${task.role === 'mandatory' ? '🛡️ Must-Do Gatekeeper' : `⭐ Bonus (+${task.stars} ⭐)`}
+        </span>
+        <p class="text-sm font-bold text-slate-900 mt-0.5">${escapeHtml(task.title)}</p>
+      </div>
+
+      <div id="kid-upload-preview" class="rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center space-y-1.5">
+        <div class="text-3xl">📸</div>
+        <p class="text-sm font-bold text-slate-700">Snap a photo or choose an image</p>
+        <p class="text-xs text-slate-500">Show your parent that this chore is complete!</p>
+      </div>
+
+      <div class="grid grid-cols-1 gap-2.5">
+        <label class="py-2.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold text-center cursor-pointer shadow-sm transition">
+          📁 Choose / Snap Photo
+          <input type="file" accept="image/*" capture="environment" onchange="handleKidImageFile(event)" class="hidden" />
+        </label>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1" for="kid-upload-note">Note for Parent (Optional)</label>
+        <input id="kid-upload-note" type="text" placeholder="e.g., All clean and shiny!"
+          class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+      </div>
+
+      <p id="kid-upload-error" class="hidden text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2"></p>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+        <button type="submit" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer">
+          Submit Proof 🚀
+        </button>
+      </div>
+    </form>`
+  );
+}
+
+function handleKidImageFile(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    const img = new Image();
+    img.onload = function () {
+      const maxDim = 640;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      pendingUploadDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      showKidUploadPreview(pendingUploadDataUrl);
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function showKidUploadPreview(dataUrl) {
+  document.getElementById('kid-upload-error').classList.add('hidden');
+  const box = document.getElementById('kid-upload-preview');
+  box.className = 'rounded-2xl overflow-hidden border-2 border-emerald-400 bg-slate-900 relative';
+  box.innerHTML = `
+    <img src="${dataUrl}" alt="Proof preview" class="w-full max-h-52 object-contain mx-auto" />
+    <span class="absolute top-2 right-2 bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-full shadow">✓ Ready</span>
+  `;
+}
+
+function submitKidPhotoProof(event, taskId) {
+  event.preventDefault();
+  if (!pendingUploadDataUrl) {
+    const err = document.getElementById('kid-upload-error');
+    err.textContent = 'Please select a photo before submitting proof.';
+    err.classList.remove('hidden');
+    return;
+  }
+
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+
+  task.status = 'pending';
+  task.proofImage = pendingUploadDataUrl;
+  task.proofNote = document.getElementById('kid-upload-note').value.trim();
+  task.submittedAt = formatCurrentTime();
+  task.feedbackNote = '';
+
+  pendingUploadDataUrl = null;
+  saveData();
+  closeModal();
+  renderKidDashboard();
+  showToast('📷 Photo proof sent to your parent!');
+}
+
+/**
+ * Redeems a Reward Store item when Gatekeeper is unlocked & balance >= cost
+ */
+function redeemStoreReward(rewardId) {
+  const kid = appData.kids.find((k) => k.id === session.userId);
+  const reward = appData.rewards.find((r) => r.id === rewardId);
+  if (!kid || !reward) return;
+
+  const mandatoryTasks = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
+  const isGatekeeperUnlocked = mandatoryTasks.every((t) => t.status === 'verified');
+
+  if (!isGatekeeperUnlocked) {
+    showToast('🔒 Finish all Must-Do chores first to unlock the Reward Store!');
+    return;
+  }
+
+  if ((kid.starBalance || 0) < reward.cost) {
+    showToast(`You need ${reward.cost - kid.starBalance} more ⭐ for ${reward.title}.`);
+    return;
+  }
+
+  kid.starBalance -= reward.cost;
+  appData.claimedRewards.unshift({
+    id: generateId('claim'),
+    kidId: kid.id,
+    kidName: kid.name,
+    kidAvatar: kid.avatar,
+    rewardId: reward.id,
+    rewardTitle: reward.title,
+    rewardIcon: reward.icon,
+    cost: reward.cost,
+    claimedAt: formatCurrentTime(),
+    status: 'claimed',
+  });
+
+  saveData();
+  renderKidDashboard();
+  launchConfetti();
+  showToast(`🎉 Redeemed "${reward.title}" for ${reward.cost} ⭐!`);
+}
+
+// =========================================================================
+// 6. UI RENDERING (MASTER ROUTER, PARENT HUB, KID DASHBOARD)
+// =========================================================================
+
+function renderApp() {
+  const landing = document.getElementById('view-landing');
+  const parent = document.getElementById('view-parent');
+  const kid = document.getElementById('view-kid');
+
+  landing.classList.add('hidden');
+  parent.classList.add('hidden');
+  kid.classList.add('hidden');
+
+  if (!session) {
+    landing.classList.remove('hidden');
+    return;
+  }
+
+  if (session.role === 'parent') {
+    if (!appData.parents.some((p) => p.id === session.userId)) {
+      logout();
+      return;
+    }
+    parent.classList.remove('hidden');
+    renderParentDashboard();
+  } else if (session.role === 'kid') {
+    if (!appData.kids.some((k) => k.id === session.userId)) {
+      logout();
+      return;
+    }
+    kid.classList.remove('hidden');
+    renderKidDashboard();
+  }
+}
+
+function renderParentDashboard() {
+  const parent = appData.parents.find((p) => p.id === session.userId);
+  if (!parent) return;
+
+  document.getElementById('parent-header-name').textContent = `${parent.name} • ${parent.email}`;
+
+  const myKids = appData.kids.filter((k) => k.parentId === parent.id);
+  const myKidIds = myKids.map((k) => k.id);
+
+  // Global Pending Tasks & Claimed Rewards across all kids belonging to this parent
+  const allPendingTasks = appData.tasks.filter(
+    (t) => myKidIds.includes(t.kidId) && t.status === 'pending'
+  );
+  const allActiveClaims = appData.claimedRewards.filter(
+    (c) => myKidIds.includes(c.kidId) && c.status === 'claimed'
+  );
+
+  // Update Header Notification Pills
+  const navAppBadge = document.getElementById('nav-badge-approvals');
+  const navClaimBadge = document.getElementById('nav-badge-claims');
+  if (allPendingTasks.length > 0) {
+    navAppBadge.classList.remove('hidden');
+    document.getElementById('nav-count-approvals').textContent = String(allPendingTasks.length);
+  } else {
+    navAppBadge.classList.add('hidden');
+  }
+  if (allActiveClaims.length > 0) {
+    navClaimBadge.classList.remove('hidden');
+    document.getElementById('nav-count-claims').textContent = String(allActiveClaims.length);
+  } else {
+    navClaimBadge.classList.add('hidden');
+  }
+
+  // Render Action Queues Section
+  renderParentActionQueues(allPendingTasks, allActiveClaims);
+
+  // Render Kid Switcher Tabs in Top Bar
+  const switcherEl = document.getElementById('parent-kid-switcher-tabs');
+  switcherEl.innerHTML = myKids
+    .map((k) => {
+      const active = k.id === session.selectedKidId;
+      return `
+        <button type="button" onclick="selectKidTab('${k.id}')"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+            active
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }">
+          <span>${k.avatar}</span>
+          <span>${escapeHtml(k.name)}</span>
+          <span class="px-1.5 py-0.5 rounded-full text-[10px] ${active ? 'bg-indigo-500 text-white' : 'bg-amber-100 text-amber-800'}">
+            ${k.starBalance} ⭐
+          </span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const emptyEl = document.getElementById('parent-no-kids-empty');
+  const workspaceEl = document.getElementById('parent-kid-workspace');
+
+  if (myKids.length === 0) {
+    emptyEl.classList.remove('hidden');
+    workspaceEl.classList.add('hidden');
+    return;
+  }
+
+  emptyEl.classList.add('hidden');
+  workspaceEl.classList.remove('hidden');
+
+  if (!myKids.some((k) => k.id === session.selectedKidId)) {
+    session.selectedKidId = myKids[0].id;
+    saveSession();
+  }
+
+  const kid = myKids.find((k) => k.id === session.selectedKidId);
+  if (!kid) return;
+
+  const kidTasks = appData.tasks.filter((t) => t.kidId === kid.id);
+  const mandatoryTasks = kidTasks.filter((t) => t.role === 'mandatory');
+  const bonusTasks = kidTasks.filter((t) => t.role === 'bonus');
+  const unverifiedMandatory = mandatoryTasks.filter((t) => t.status !== 'verified');
+
+  // Populate Selected Child Overview Card
+  document.getElementById('overview-kid-avatar').textContent = kid.avatar;
+  document.getElementById('overview-kid-name').textContent = kid.name;
+  document.getElementById('overview-kid-username').textContent = kid.username;
+  document.getElementById('overview-kid-password').textContent = overviewPwdVisible ? kid.password : '••••';
+  document.getElementById('overview-pwd-toggle').textContent = overviewPwdVisible ? 'Hide' : 'Show';
+  document.getElementById('overview-kid-stars').textContent = `${kid.starBalance} ⭐`;
+
+  const gkPill = document.getElementById('overview-gatekeeper-pill');
+  if (unverifiedMandatory.length === 0) {
+    gkPill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300';
+    gkPill.textContent = '🔓 Unlocked: All Must-Dos Verified';
+  } else {
+    gkPill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300';
+    gkPill.textContent = `🔒 Locked: ${unverifiedMandatory.length} Must-Do Left`;
+  }
+
+  // Render Categorized Task Lists for Selected Kid
+  document.getElementById('chore-manager-heading').textContent = `${kid.avatar} ${kid.name}'s Chore Manager`;
+  document.getElementById('parent-mandatory-count').textContent = `${mandatoryTasks.length} task${mandatoryTasks.length === 1 ? '' : 's'}`;
+  document.getElementById('parent-bonus-count').textContent = `${bonusTasks.length} task${bonusTasks.length === 1 ? '' : 's'}`;
+
+  document.getElementById('parent-mandatory-list').innerHTML =
+    mandatoryTasks.length === 0
+      ? `<p class="text-xs text-slate-400 bg-slate-50 rounded-xl p-3 border border-dashed border-slate-200">No Mandatory Gatekeeper chores yet.</p>`
+      : mandatoryTasks.map((t) => renderParentTaskRow(t)).join('');
+
+  document.getElementById('parent-bonus-list').innerHTML =
+    bonusTasks.length === 0
+      ? `<p class="text-xs text-slate-400 bg-slate-50 rounded-xl p-3 border border-dashed border-slate-200">No Bonus Star chores yet.</p>`
+      : bonusTasks.map((t) => renderParentTaskRow(t)).join('');
+
+  // Render Reward Store Icon Picker & Active Items
+  renderRewardIconPicker();
+  const myRewards = appData.rewards.filter((r) => r.parentId === parent.id);
+  document.getElementById('parent-store-count').textContent = `${myRewards.length} item${myRewards.length === 1 ? '' : 's'}`;
+
+  const storeListEl = document.getElementById('parent-store-list');
+  storeListEl.innerHTML =
+    myRewards.length === 0
+      ? `<p class="text-xs text-slate-400 bg-slate-50 rounded-xl p-4 border border-dashed border-slate-200 text-center">No rewards in your store yet. Add one above!</p>`
+      : myRewards
+          .map(
+            (rew) => `
+          <div class="p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-amber-300 transition flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-2xl shrink-0">
+                ${rew.icon}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h5 class="font-bold text-sm text-slate-900 truncate">${escapeHtml(rew.title)}</h5>
+                  <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold shrink-0">
+                    ${rew.cost} ⭐
+                  </span>
+                </div>
+                ${rew.description ? `<p class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(rew.description)}</p>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="openEditRewardModal('${rew.id}')" title="Edit Reward"
+                class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer">✏️</button>
+              <button type="button" onclick="deleteReward('${rew.id}')" title="Delete Reward"
+                class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer">🗑️</button>
+            </div>
+          </div>
+        `
+          )
+          .join('');
+}
+
+function renderParentTaskRow(task) {
+  const verBadge = !task.requiresVerification
+    ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">⚡ Auto-Verify</span>`
+    : task.verificationMethod === 'photo'
+    ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">📷 Photo Proof</span>`
+    : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">✅ Parent Approve</span>`;
+
+  let statusBadge = `<span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">To Do</span>`;
+  if (task.status === 'verified') {
+    statusBadge = `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Verified ✓</span>`;
+  } else if (task.status === 'pending') {
+    statusBadge = `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pending</span>`;
+  } else if (task.status === 'rejected') {
+    statusBadge = `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">Sent Back</span>`;
+  }
+
+  return `
+    <div class="p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+      task.status === 'verified'
+        ? 'bg-emerald-50/40 border-emerald-200'
+        : task.status === 'pending'
+        ? 'bg-amber-50/50 border-amber-300'
+        : 'bg-white border-slate-200'
+    }">
+      <div class="min-w-0 space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm font-bold ${task.status === 'verified' ? 'line-through text-slate-400' : 'text-slate-900'}">
+            ${escapeHtml(task.title)}
+          </span>
+          ${
+            task.role === 'bonus'
+              ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold">+${task.stars} ⭐</span>`
+              : `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold">0 ⭐</span>`
+          }
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${escapeHtml(getCategoryDisplay(task.category))}</span>
+          ${verBadge}
+          ${statusBadge}
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="openEditTaskModal('${task.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer" title="Edit">✏️</button>
+        <button type="button" onclick="deleteTask('${task.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" title="Delete">🗑️</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderParentActionQueues(pendingTasks, activeClaims) {
+  const queuesSection = document.getElementById('parent-action-queues');
+  const tasksCard = document.getElementById('parent-pending-tasks-card');
+  const claimsCard = document.getElementById('parent-claimed-rewards-card');
+
+  if (pendingTasks.length === 0 && activeClaims.length === 0) {
+    queuesSection.classList.add('hidden');
+    return;
+  }
+
+  queuesSection.classList.remove('hidden');
+
+  // 1. Pending Task Approvals
+  if (pendingTasks.length > 0) {
+    tasksCard.classList.remove('hidden');
+    document.getElementById('queue-pending-count').textContent = String(pendingTasks.length);
+    document.getElementById('parent-pending-tasks-list').innerHTML = pendingTasks
+      .map((task) => {
+        const kid = appData.kids.find((k) => k.id === task.kidId) || { name: 'Kid', avatar: '🦊' };
+        const isPhoto = task.verificationMethod === 'photo';
+        return `
+          <div class="bg-white rounded-2xl p-4 border border-amber-200 shadow-xs space-y-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-start gap-3 min-w-0">
+                ${
+                  isPhoto && task.proofImage
+                    ? `<button type="button" onclick="openLightbox('${task.id}')"
+                        class="relative w-20 h-20 rounded-xl overflow-hidden border-2 border-indigo-200 hover:border-indigo-500 shrink-0 cursor-pointer group">
+                        <img src="${task.proofImage}" alt="Proof" class="w-full h-full object-cover group-hover:scale-105 transition" />
+                        <span class="absolute bottom-1 right-1 bg-slate-900/80 text-white text-[10px] px-1.5 py-0.5 rounded font-bold">🔍</span>
+                      </button>`
+                    : `<div class="w-12 h-12 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-xl shrink-0">✅</div>`
+                }
+                <div class="min-w-0 space-y-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-xs font-extrabold text-slate-800">${kid.avatar} ${escapeHtml(kid.name)}</span>
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                      task.role === 'mandatory' ? 'bg-slate-100 text-slate-800' : 'bg-amber-100 text-amber-900'
+                    }">
+                      ${task.role === 'mandatory' ? '🛡️ Mandatory (Gatekeeper)' : `⭐ Bonus (+${task.stars} Stars)`}
+                    </span>
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                      isPhoto ? 'bg-indigo-100 text-indigo-800' : 'bg-sky-100 text-sky-800'
+                    }">
+                      ${isPhoto ? '📷 Photo Proof' : '✅ Parent Approve'}
+                    </span>
+                  </div>
+                  <h4 class="font-bold text-slate-900 text-sm sm:text-base">${escapeHtml(task.title)}</h4>
+                  ${
+                    task.proofNote
+                      ? `<p class="text-xs text-slate-600 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">💬 "${escapeHtml(task.proofNote)}"</p>`
+                      : ''
+                  }
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button type="button" onclick="toggleInlineRejectBox('${task.id}')"
+                class="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer">
+                ↩ Send Back / Redo
+              </button>
+              <button type="button" onclick="approvePendingTask('${task.id}')"
+                class="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-xs cursor-pointer">
+                ✅ Approve ${task.role === 'bonus' ? `(+${task.stars} ⭐)` : ''}
+              </button>
+            </div>
+
+            <!-- Inline Optional Feedback Input for Send Back / Redo -->
+            <div id="reject-inline-${task.id}" class="hidden pt-2 border-t border-slate-100 flex items-center gap-2">
+              <input id="reject-note-${task.id}" type="text" placeholder="Optional feedback note for kid..."
+                class="flex-1 px-3 py-1.5 rounded-xl border border-slate-300 text-xs" />
+              <button type="button" onclick="submitRejectTask('${task.id}')"
+                class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer shrink-0">
+                Confirm Redo
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  } else {
+    tasksCard.classList.add('hidden');
+  }
+
+  // 2. Claimed Rewards Queue (Fulfillment Center)
+  if (activeClaims.length > 0) {
+    claimsCard.classList.remove('hidden');
+    document.getElementById('queue-claims-count').textContent = String(activeClaims.length);
+    document.getElementById('parent-claimed-rewards-list').innerHTML = activeClaims
+      .map(
+        (claim) => `
+        <div class="bg-white rounded-2xl p-4 border border-violet-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-violet-100 border border-violet-200 flex items-center justify-center text-2xl shrink-0">
+              ${claim.rewardIcon}
+            </div>
+            <div>
+              <p class="text-sm font-bold text-slate-900">
+                ${claim.kidAvatar} ${escapeHtml(claim.kidName)} claimed <span class="text-violet-700">${escapeHtml(claim.rewardTitle)}</span> — <strong>${claim.cost} ⭐</strong>
+              </p>
+              <p class="text-xs text-slate-400 mt-0.5">Redeemed ${escapeHtml(claim.claimedAt)}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            <button type="button" onclick="refundClaimedReward('${claim.id}')"
+              class="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer">
+              Cancel & Refund
+            </button>
+            <button type="button" onclick="fulfillClaimedReward('${claim.id}')"
+              class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-violet-600 hover:bg-violet-700 shadow-xs cursor-pointer">
+              ✅ Mark Fulfilled
+            </button>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+  } else {
+    claimsCard.classList.add('hidden');
+  }
+}
+
+/**
+ * Renders the complete Kid Dashboard
+ */
+function renderKidDashboard() {
+  const kid = appData.kids.find((k) => k.id === session.userId);
+  if (!kid) return;
+
+  document.getElementById('kid-nav-avatar').textContent = kid.avatar;
+  document.getElementById('kid-nav-greeting').textContent = `Hi, ${kid.name}!`;
+  document.getElementById('kid-wallet-balance').textContent = `${kid.starBalance} ⭐`;
+  document.getElementById('kid-store-wallet-pill').textContent = `Wallet: ${kid.starBalance} ⭐`;
+
+  const myTasks = appData.tasks.filter((t) => t.kidId === kid.id);
+  const mandatoryTasks = myTasks.filter((t) => t.role === 'mandatory');
+  const bonusTasks = myTasks.filter((t) => t.role === 'bonus');
+
+  const mandTotal = mandatoryTasks.length;
+  const mandVerified = mandatoryTasks.filter((t) => t.status === 'verified').length;
+  const mandPending = mandatoryTasks.filter((t) => t.status === 'pending').length;
+  const mandRemaining = mandTotal - mandVerified;
+
+  const isGatekeeperUnlocked = mandRemaining === 0;
+
+  // Update Dual-Segment Gatekeeper Progress Bar
+  const verifiedPct = mandTotal > 0 ? Math.round((mandVerified / mandTotal) * 100) : 100;
+  const pendingPct = mandTotal > 0 ? Math.round((mandPending / mandTotal) * 100) : 0;
+
+  document.getElementById('kid-gatekeeper-fraction').textContent =
+    mandTotal > 0 ? `${mandVerified} / ${mandTotal} Verified` : 'No Must-Dos';
+  document.getElementById('kid-gk-bar-verified').dataset.progress = String(verifiedPct);
+  document.getElementById('kid-gk-bar-pending').dataset.progress = String(pendingPct);
+
+  // Dynamic Lock / Unlock Banner
+  const lockBanner = document.getElementById('kid-lock-status-banner');
+  if (isGatekeeperUnlocked) {
+    lockBanner.className = 'rounded-2xl p-4 bg-gradient-to-r from-emerald-50 to-amber-50 border-2 border-emerald-400 text-emerald-950 flex items-center gap-3 text-sm font-bold';
+    lockBanner.innerHTML = `<span class="text-2xl">🔓</span><span>All Must-Dos complete! Your <strong>${kid.starBalance} ⭐</strong> are unlocked and ready to spend below!</span>`;
+  } else {
+    lockBanner.className = 'rounded-2xl p-4 bg-amber-50 border-2 border-amber-300 text-amber-950 flex items-center gap-3 text-sm font-bold';
+    lockBanner.innerHTML = `<span class="text-2xl">🔒</span><span>Complete <strong>${mandRemaining}</strong> more Must-Do chore${mandRemaining === 1 ? '' : 's'} to unlock the Reward Store! Your <strong>${kid.starBalance} ⭐</strong> are safe in your wallet.</span>`;
+  }
+
+  // Render Section 1: Must-Do Chores (Gatekeepers)
+  const mandListEl = document.getElementById('kid-mandatory-list');
+  mandListEl.innerHTML =
+    mandatoryTasks.length === 0
+      ? `<div class="bg-white rounded-2xl p-6 border border-dashed border-slate-300 text-center text-xs text-slate-500">No Must-Do chores assigned right now!</div>`
+      : mandatoryTasks.map((t) => renderKidChoreCard(t)).join('');
+
+  // Render Section 2: Bonus Chores (Earn Extra Stars)
+  const bonusListEl = document.getElementById('kid-bonus-list');
+  bonusListEl.innerHTML =
+    bonusTasks.length === 0
+      ? `<div class="bg-white rounded-2xl p-6 border border-dashed border-slate-300 text-center text-xs text-slate-500">No Bonus chores assigned right now!</div>`
+      : bonusTasks.map((t) => renderKidChoreCard(t)).join('');
+
+  // Render Reward Store Grid
+  const familyRewards = appData.rewards.filter((r) => r.parentId === kid.parentId);
+  const storeGridEl = document.getElementById('kid-reward-store-grid');
+  storeGridEl.innerHTML =
+    familyRewards.length === 0
+      ? `<div class="col-span-full bg-white rounded-3xl p-8 border border-dashed border-slate-300 text-center text-sm text-slate-500">Your parent hasn't added any items to the Reward Store yet!</div>`
+      : familyRewards
+          .map((rew) => {
+            const canAfford = (kid.starBalance || 0) >= rew.cost;
+            const missingStars = Math.max(0, rew.cost - (kid.starBalance || 0));
+            const progressPct = Math.min(100, Math.round(((kid.starBalance || 0) / rew.cost) * 100));
+
+            let ctaButtonHtml = '';
+            if (!isGatekeeperUnlocked) {
+              ctaButtonHtml = `
+                <button type="button" disabled
+                  class="w-full py-2.5 px-3 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold cursor-not-allowed">
+                  🔒 Finish Must-Dos First
+                </button>`;
+            } else if (!canAfford) {
+              ctaButtonHtml = `
+                <div class="space-y-1.5">
+                  <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div class="progress-fill h-full bg-amber-400 rounded-full" data-progress="${progressPct}"></div>
+                  </div>
+                  <button type="button" disabled
+                    class="w-full py-2 px-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold cursor-not-allowed">
+                    Need ${missingStars} more ⭐
+                  </button>
+                </div>`;
+            } else {
+              ctaButtonHtml = `
+                <button type="button" onclick="redeemStoreReward('${rew.id}')"
+                  class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-extrabold shadow-md shadow-amber-200 transition active:scale-[0.98] cursor-pointer">
+                  Redeem for ${rew.cost} ⭐
+                </button>`;
+            }
+
+            return `
+              <div class="bg-white rounded-3xl border-2 ${
+                isGatekeeperUnlocked && canAfford ? 'border-amber-300 shadow-md shadow-amber-100' : 'border-slate-200'
+              } p-5 flex flex-col justify-between gap-4 transition">
+                <div class="space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-4xl">${rew.icon}</span>
+                    <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold">
+                      ${rew.cost} ⭐
+                    </span>
+                  </div>
+                  <div>
+                    <h4 class="font-display text-lg font-bold text-slate-900 leading-snug">${escapeHtml(rew.title)}</h4>
+                    ${rew.description ? `<p class="text-xs text-slate-500 mt-1">${escapeHtml(rew.description)}</p>` : ''}
+                  </div>
+                </div>
+                <div>${ctaButtonHtml}</div>
+              </div>
+            `;
+          })
+          .join('');
+
+  // Render My Claimed Rewards Strip
+  const myClaims = appData.claimedRewards.filter((c) => c.kidId === kid.id);
+  const claimsSec = document.getElementById('kid-claimed-strip-section');
+  const claimsList = document.getElementById('kid-claimed-strip-list');
+  if (myClaims.length > 0) {
+    claimsSec.classList.remove('hidden');
+    claimsList.innerHTML = myClaims
+      .map(
+        (c) => `
+        <div class="p-3.5 rounded-2xl border ${
+          c.status === 'fulfilled' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-violet-50/70 border-violet-200'
+        } flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="text-2xl">${c.rewardIcon}</span>
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(c.rewardTitle)}</p>
+              <p class="text-[11px] text-slate-500">${c.cost} ⭐ • ${escapeHtml(c.claimedAt)}</p>
+            </div>
+          </div>
+          <span class="text-[11px] font-bold px-2 py-1 rounded-lg shrink-0 ${
+            c.status === 'fulfilled' ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-100 text-violet-800'
+          }">
+            ${c.status === 'fulfilled' ? '✅ Fulfilled' : '⏳ Waiting for Parent'}
+          </span>
+        </div>
+      `
+      )
+      .join('');
+  } else {
+    claimsSec.classList.add('hidden');
+  }
+}
+
+function renderKidChoreCard(task) {
+  const isVerified = task.status === 'verified';
+  const isPending = task.status === 'pending';
+  const isRejected = task.status === 'rejected';
+
+  let borderBg = 'bg-white border-slate-200 hover:border-amber-400 shadow-xs';
+  if (isVerified) borderBg = 'bg-emerald-50/90 border-emerald-300';
+  else if (isPending) borderBg = 'bg-amber-50/90 border-amber-300';
+  else if (isRejected) borderBg = 'bg-rose-50/60 border-rose-300';
+
+  // Role / Stars Badge
+  const rolePill =
+    task.role === 'mandatory'
+      ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">Must-Do • 0 ⭐</span>`
+      : `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">+${task.stars} ⭐</span>`;
+
+  // Verification Microcopy
+  let microcopy = '';
+  if (task.role === 'bonus') {
+    microcopy = !task.requiresVerification
+      ? `<span class="text-[11px] font-semibold text-emerald-700">⚡ Instant stars</span>`
+      : `<span class="text-[11px] font-semibold text-indigo-700">${
+          task.verificationMethod === 'photo' ? '📷' : '✅'
+        } Earns +${task.stars} ⭐ after parent approves</span>`;
+  } else {
+    microcopy = !task.requiresVerification
+      ? `<span class="text-[11px] font-semibold text-slate-500">⚡ Instant check-off</span>`
+      : `<span class="text-[11px] font-semibold text-indigo-700">${
+          task.verificationMethod === 'photo' ? '📷 Photo proof required' : '✅ Parent approval required'
+        }</span>`;
+  }
+
+  // Action Button
+  let btnHtml = '';
+  if (isVerified) {
+    btnHtml = `<span class="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">Verified ✓</span>`;
+  } else if (isPending) {
+    btnHtml = `<span class="px-3 py-1.5 rounded-xl bg-amber-200/80 text-amber-950 text-xs font-bold shrink-0">⏳ Pending</span>`;
+  } else if (task.requiresVerification && task.verificationMethod === 'photo') {
+    btnHtml = `<span class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold shadow-xs shrink-0">📷 Upload Photo Proof</span>`;
+  } else {
+    btnHtml = `<span class="px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-xs shrink-0">Mark Done</span>`;
+  }
+
+  return `
+    <button type="button" onclick="handleKidChoreAction('${task.id}')"
+      class="w-full text-left p-4 rounded-2xl border-2 transition flex flex-col gap-2.5 cursor-pointer active:scale-[0.99] ${borderBg}">
+      <div class="flex items-center justify-between gap-3 w-full">
+        <div class="min-w-0 space-y-1.5">
+          <p class="text-sm sm:text-base font-bold ${isVerified ? 'line-through text-slate-400' : 'text-slate-900'}">
+            ${escapeHtml(task.title)}
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            ${rolePill}
+            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${escapeHtml(getCategoryDisplay(task.category))}</span>
+            ${microcopy}
+          </div>
+        </div>
+        ${btnHtml}
+      </div>
+
+      ${
+        isRejected && task.feedbackNote
+          ? `<div class="w-full bg-rose-100/80 border border-rose-200 rounded-xl px-3 py-2 text-xs text-rose-900 font-semibold">
+              ↩ Parent Feedback: "${escapeHtml(task.feedbackNote)}"
+            </div>`
+          : ''
+      }
+    </button>
+  `;
+}
+
+// =========================================================================
+// 7. HELPERS (ICON PICKERS, LIGHTBOX, MODAL, CONFETTI, TOAST)
+// =========================================================================
+
+function renderRewardIconPicker() {
+  const picker = document.getElementById('reward-icon-picker');
+  if (!picker) return;
+  const current = document.getElementById('new-reward-icon').value || '🎮';
+  picker.innerHTML = REWARD_ICONS.map(
+    (ic) => `
+      <button type="button" onclick="document.getElementById('new-reward-icon').value='${ic}'; renderRewardIconPicker();"
+        class="w-9 h-9 rounded-xl border text-lg flex items-center justify-center transition cursor-pointer ${
+          current === ic ? 'bg-amber-500 border-amber-600 shadow-xs scale-105' : 'bg-white border-slate-200 hover:bg-amber-50'
+        }">
+        ${ic}
+      </button>
+    `
+  ).join('');
+}
+
+function openLightbox(taskId) {
+  const task = appData.tasks.find((t) => t.id === taskId);
+  if (!task || !task.proofImage) return;
+
+  document.getElementById('lightbox-title').textContent = task.title;
+  document.getElementById('lightbox-subtitle').textContent = task.submittedAt || 'Photo Proof';
+  document.getElementById('lightbox-img').src = task.proofImage;
+
+  const noteBar = document.getElementById('lightbox-note-bar');
+  if (task.proofNote) {
+    noteBar.textContent = `💬 Kid's Note: "${task.proofNote}"`;
+    noteBar.classList.remove('hidden');
+  } else {
+    noteBar.classList.add('hidden');
+  }
+
+  const lb = document.getElementById('lightbox-modal');
+  lb.classList.remove('hidden');
+  lb.classList.add('flex');
+}
+
+function closeLightbox() {
+  const lb = document.getElementById('lightbox-modal');
+  lb.classList.add('hidden');
+  lb.classList.remove('flex');
+}
+
+function openModal(title, html) {
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = html;
+  const m = document.getElementById('app-modal');
+  m.classList.remove('hidden');
+  m.classList.add('flex');
+}
+
+function closeModal() {
+  const m = document.getElementById('app-modal');
+  m.classList.add('hidden');
+  m.classList.remove('flex');
+}
+
+function showToast(msg) {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = 'bg-slate-900 text-white text-xs sm:text-sm font-semibold px-4 py-3 rounded-2xl shadow-xl border border-slate-700 animate-pop pointer-events-auto';
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.classList.add('toast-fade-out');
+    setTimeout(() => el.remove(), 260);
+  }, 3200);
+}
+
+function launchConfetti() {
+  const canvas = document.getElementById('confetti-canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+
+  const colors = ['#a98bd2', '#f4a69f', '#a0c4ff', '#b7d7c2'];
+  const particles = Array.from({ length: 110 }, () => ({
+    x: canvas.width * (0.25 + Math.random() * 0.5),
+    y: canvas.height * 0.45,
+    vx: (Math.random() - 0.5) * 14,
+    vy: -Math.random() * 14 - 4,
+    size: Math.random() * 8 + 5,
+    color: colors[Math.floor(Math.random() * colors.length)],
+    rot: Math.random() * 360,
+    vRot: (Math.random() - 0.5) * 12,
+    alpha: 1,
+  }));
+
+  let frame = 0;
+  function tick() {
+    frame++;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let active = false;
+    particles.forEach((p) => {
+      if (p.alpha <= 0) return;
+      active = true;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.42;
+      p.rot += p.vRot;
+      if (frame > 55) p.alpha -= 0.02;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.alpha);
+      ctx.translate(p.x, p.y);
+      ctx.rotate((p.rot * Math.PI) / 180);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+      ctx.restore();
+    });
+    if (active && frame < 125) {
+      requestAnimationFrame(tick);
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+function formatCurrentTime() {
+  const d = new Date();
+  return `Today, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+function escapeHtml(str) {
+  if (typeof str !== 'string') return '';
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+window.onload = function () {
+  loadState();
+  renderApp();
+};
