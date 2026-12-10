@@ -11,6 +11,10 @@ body {
   color: #f8f3ff;
 }
 
+.theme-footer {
+  color: #f8f3ff;
+}
+
 .theme-header .font-display,
 .theme-header .font-display span,
 .theme-header p {
