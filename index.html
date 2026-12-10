@@ -20,7 +20,7 @@
   <canvas id="confetti-canvas"></canvas>
 
   <!-- Floating Toast Container -->
-  <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
 
   <!-- General Purpose Modal -->
   <div id="app-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
@@ -346,7 +346,7 @@
             </div>
           </div>
 
-          <!-- Right: Spendable Star Balance + Quick Adjustments + Reset Daily Chores -->
+          <!-- Right: Spendable Star Balance + Quick Adjustments -->
           <div class="flex flex-wrap items-center gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
             <div class="pr-3 border-r border-slate-200">
               <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Spendable Balance</p>
@@ -365,11 +365,7 @@
               </div>
             </div>
 
-            <button type="button" onclick="confirmResetDailyChores()"
-              class="px-4 py-2.5 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5"
-              title="Resets all chores back to To-Do without affecting saved stars">
-              <span>🔄 Reset Daily Chores</span>
-            </button>
+            <p class="text-xs text-slate-500">Chores reset automatically at midnight.</p>
           </div>
         </section>
 

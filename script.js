@@ -204,6 +204,23 @@ async function syncFamilyState(authUser) {
     return;
   }
 
+  if (myProfile.role === 'parent') {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    if (myProfile.timezone !== timezone) {
+      const { error: timezoneError } = await sb
+        .from('profiles')
+        .update({ timezone })
+        .eq('id', myProfile.id);
+
+      if (timezoneError) {
+        console.error('Failed to save parent timezone:', timezoneError);
+        showToast(`Automatic chore reset timezone setup failed: ${timezoneError.message}`);
+      } else {
+        myProfile.timezone = timezone;
+      }
+    }
+  }
+
   const familyParentId = myProfile.role === 'parent' ? myProfile.id : myProfile.parent_id;
 
   const [parentRes, kidsRes, tasksRes, rewardsRes, claimsRes] = await Promise.all([
@@ -764,53 +781,6 @@ async function adjustKidStars(delta) {
   kid.starBalance = nextBalance;
   renderParentDashboard();
   showToast(`${delta > 0 ? '+' : ''}${delta} ⭐ adjusted for ${kid.name}.`);
-}
-
-function confirmResetDailyChores() {
-  const kid = appData.kids.find((k) => k.id === session.selectedKidId);
-  if (!kid) return;
-  openModal(
-    `Reset Daily Chores for ${kid.name}?`,
-    `<p class="text-sm text-slate-600">All Mandatory and Bonus chores for <strong>${escapeHtml(kid.name)}</strong> will reset back to <strong>To-Do</strong> for a new day/cycle.</p>
-     <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold">
-       ⭐ ${escapeHtml(kid.name)}'s saved wallet balance (<strong>${kid.starBalance} ⭐</strong>) will remain untouched!
-     </div>
-     <div class="flex justify-end gap-2 pt-2">
-       <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
-       <button type="button" onclick="executeResetDailyChores('${kid.id}')" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer">Reset Chores</button>
-     </div>`
-  );
-}
-
-async function executeResetDailyChores(kidId) {
-  const { error } = await sb
-    .from('tasks')
-    .update({
-      status: 'todo',
-      photo_url: null,
-      proof_note: '',
-      submitted_at: null,
-      feedback: '',
-    })
-    .eq('kid_id', kidId);
-
-  if (error) {
-    showToast(`Reset failed: ${error.message}`);
-    return;
-  }
-
-  appData.tasks.forEach((t) => {
-    if (t.kidId === kidId) {
-      t.status = 'todo';
-      t.proofImage = null;
-      t.proofNote = '';
-      t.submittedAt = null;
-      t.feedbackNote = '';
-    }
-  });
-  closeModal();
-  renderParentDashboard();
-  showToast('🔄 Daily chores reset! Saved Star Balance preserved.');
 }
 
 // =========================================================================
