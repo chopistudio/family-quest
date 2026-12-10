@@ -123,7 +123,18 @@ const SESSION_KEY = 'familyquest_v3_session';
 
 const KID_AVATARS = ['🦊', '🦁', '🚀', '🎨', '⚽', '🦄', '🎮'];
 const REWARD_ICONS = ['🎮', '📺', '🍦', '🎬', '🍕', '🚲', '🧸', '💵'];
-const CATEGORIES = ['Bedroom', 'Kitchen', 'Homework', 'Living Room', 'Outdoors', 'Pets', 'Hygiene'];
+const CATEGORIES = ['Morning', 'After School', 'Before Bedtime', 'Anytime of the day'];
+const CATEGORY_EMOJIS = {
+  Morning: '🌅',
+  'After School': '🏫',
+  'Before Bedtime': '🌙',
+  'Anytime of the day': '☀️',
+};
+
+function getCategoryDisplay(category) {
+  const emoji = CATEGORY_EMOJIS[category];
+  return emoji ? `${emoji} ${category}` : category;
+}
 
 const PHOTO_KEYWORDS = ['vacuum', 'clean', 'wash', 'bed', 'tidy', 'room', 'dishes', 'car', 'floor', 'trash'];
 const APPROVE_KEYWORDS = ['homework', 'read', 'practice', 'study', 'math', 'piano', 'kind'];
@@ -434,7 +445,7 @@ function openEditCurrentKidModal() {
       </div>
       <p id="edit-kid-err" class="hidden text-xs text-rose-600 font-semibold"></p>
       <div class="flex items-center justify-between pt-2">
-        <button type="button" onclick="deleteKidProfile('${kid.id}')" class="text-xs font-bold text-rose-600 hover:underline cursor-pointer">Delete Child</button>
+        <button type="button" onclick="openDeleteKidConfirmation('${kid.id}')" class="text-xs font-bold text-rose-600 hover:underline cursor-pointer">Delete Child</button>
         <div class="flex gap-2">
           <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
           <button type="submit" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 text-white cursor-pointer">Save</button>
@@ -469,6 +480,24 @@ function handleUpdateKid(event, kidId) {
   closeModal();
   renderParentDashboard();
   showToast('Updated profile!');
+}
+
+function openDeleteKidConfirmation(kidId) {
+  const kid = appData.kids.find((k) => k.id === kidId);
+  if (!kid) return;
+
+  openModal(
+    'Delete Kid?',
+    `<div class="space-y-4">
+      <p class="text-sm text-slate-700">
+        Delete <strong>${escapeHtml(kid.name)}</strong>? This also removes their chores and reward claims.
+      </p>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+        <button type="button" onclick="deleteKidProfile('${kid.id}')" class="px-4 py-2 rounded-xl text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer">Delete Kid</button>
+      </div>
+    </div>`
+  );
 }
 
 function deleteKidProfile(kidId) {
@@ -708,7 +737,7 @@ function openEditTaskModal(taskId) {
   if (!task) return;
 
   const catOpts = CATEGORIES.map(
-    (c) => `<option value="${c}" ${task.category === c ? 'selected' : ''}>${c}</option>`
+    (c) => `<option value="${c}" ${task.category === c ? 'selected' : ''}>${getCategoryDisplay(c)}</option>`
   ).join('');
 
   openModal(
@@ -1421,7 +1450,7 @@ function renderParentTaskRow(task) {
           }
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${escapeHtml(task.category)}</span>
+          <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${escapeHtml(getCategoryDisplay(task.category))}</span>
           ${verBadge}
           ${statusBadge}
         </div>
@@ -1761,7 +1790,7 @@ function renderKidChoreCard(task) {
           </p>
           <div class="flex flex-wrap items-center gap-2">
             ${rolePill}
-            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${escapeHtml(task.category)}</span>
+            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${escapeHtml(getCategoryDisplay(task.category))}</span>
             ${microcopy}
           </div>
         </div>
