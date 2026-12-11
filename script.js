@@ -118,9 +118,7 @@ tailwind.config = {
 // =========================================================================
 // 1. SUPABASE CONFIGURATION, CONSTANTS & STATE
 // =========================================================================
-const SUPABASE_URL = 'https://mxrgsomyrqnlqemwmpxk.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_lSrxcjB2l_tgJiTnGK-sUQ_TleWCSuG';
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const sb = window.familyQuestSupabase;
 
 const SELECTED_KID_KEY = 'familyquest_selected_kid_id';
 const KID_EMAIL_DOMAIN = 'kids.familyquest.app';
