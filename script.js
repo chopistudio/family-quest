@@ -273,7 +273,7 @@ async function syncFamilyState(authUser) {
       status: t.status || 'todo',
       proofImage: t.photo_url || null,
       proofNote: t.proof_note || '',
-      submittedAt: t.submitted_at || null,
+      submittedAt: t.submitted_at ? formatLocalTimestamp(t.submitted_at) : null,
       feedbackNote: t.feedback || '',
     })),
     rewards: rewardRows.map((r) => ({
@@ -294,9 +294,7 @@ async function syncFamilyState(authUser) {
         rewardTitle: c.reward_title,
         rewardIcon: c.reward_icon || '🎁',
         cost: c.cost,
-        claimedAt: c.created_at
-          ? new Date(c.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-          : 'Recently',
+        claimedAt: c.created_at ? formatLocalTimestamp(c.created_at) : 'Recently',
         status: c.status || 'claimed',
       };
     }),
@@ -1360,7 +1358,7 @@ async function handleKidChoreAction(taskId) {
 
   // Case 2: Requires Parent Click Approve
   if (task.verificationMethod === 'approve') {
-    const submittedAt = formatCurrentTime();
+    const submittedAt = new Date().toISOString();
     const { error } = await sb
       .from('tasks')
       .update({ status: 'pending', submitted_at: submittedAt, feedback: '' })
@@ -1372,7 +1370,7 @@ async function handleKidChoreAction(taskId) {
     }
 
     task.status = 'pending';
-    task.submittedAt = submittedAt;
+    task.submittedAt = formatLocalTimestamp(submittedAt);
     task.feedbackNote = '';
     renderKidDashboard();
     showToast('👍 Sent to your parent for approval!');
@@ -1569,7 +1567,7 @@ async function submitKidPhotoProof(event, taskId) {
 
     const { data: urlData } = sb.storage.from('chore-proofs').getPublicUrl(filePath);
     const proofNote = document.getElementById('kid-upload-note').value.trim();
-    const submittedAt = formatCurrentTime();
+    const submittedAt = new Date().toISOString();
 
     const { error: updateError } = await sb
       .from('tasks')
@@ -1591,7 +1589,7 @@ async function submitKidPhotoProof(event, taskId) {
     task.status = 'pending';
     task.proofImage = urlData.publicUrl;
     task.proofNote = proofNote;
-    task.submittedAt = submittedAt;
+    task.submittedAt = formatLocalTimestamp(submittedAt);
     task.feedbackNote = '';
 
     pendingUploadDataUrl = null;
@@ -1667,7 +1665,7 @@ async function redeemStoreReward(rewardId) {
     rewardTitle: reward.title,
     rewardIcon: reward.icon,
     cost: reward.cost,
-    claimedAt: formatCurrentTime(),
+    claimedAt: claimRow.created_at ? formatLocalTimestamp(claimRow.created_at) : 'Recently',
     status: 'claimed',
   });
 
@@ -2378,9 +2376,19 @@ function launchConfetti() {
   requestAnimationFrame(tick);
 }
 
-function formatCurrentTime() {
-  const d = new Date();
-  return `Today, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+function formatLocalTimestamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    console.warn('Unable to parse timestamp from Supabase:', value);
+    return value;
+  }
+
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (date.toDateString() === new Date().toDateString()) {
+    return `Today, ${time}`;
+  }
+
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' }) + `, ${time}`;
 }
 
 function escapeHtml(str) {
