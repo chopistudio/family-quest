@@ -122,6 +122,7 @@ const sb = window.familyQuestSupabase;
 
 const SELECTED_KID_KEY = 'familyquest_selected_kid_id';
 const KID_EMAIL_DOMAIN = 'kids.familyquest.app';
+const PROFILE_FIELDS = 'id,role,parent_id,display_name,username,avatar,stars,timezone';
 
 const KID_AVATARS = ['🦊', '🦁', '🚀', '🎨', '⚽', '🦄', '🎮'];
 const REWARD_ICONS = ['🎮', '📺', '🍦', '🎬', '🍕', '🚲', '🧸', '💵'];
@@ -153,7 +154,6 @@ function createEmptyData() {
 
 let appData = createEmptyData();
 let session = null; // { role: 'parent' | 'kid', userId: string, email?: string, selectedKidId?: string }
-let overviewPwdVisible = false;
 let smartSuggestionMethod = null;
 let pendingUploadDataUrl = null;
 let pendingUploadBlob = null;
@@ -191,7 +191,7 @@ async function syncFamilyState(authUser) {
 
   const { data: myProfile, error: profileErr } = await sb
     .from('profiles')
-    .select('*')
+    .select(PROFILE_FIELDS)
     .eq('id', authUser.id)
     .single();
 
@@ -222,19 +222,32 @@ async function syncFamilyState(authUser) {
   const familyParentId = myProfile.role === 'parent' ? myProfile.id : myProfile.parent_id;
 
   const [parentRes, kidsRes, tasksRes, rewardsRes, claimsRes] = await Promise.all([
-    sb.from('profiles').select('*').eq('id', familyParentId).single(),
-    sb.from('profiles').select('*').eq('parent_id', familyParentId).eq('role', 'kid').order('created_at', { ascending: true }),
+    sb.from('profiles').select(PROFILE_FIELDS).eq('id', familyParentId).single(),
+    sb.from('profiles').select(PROFILE_FIELDS).eq('parent_id', familyParentId).eq('role', 'kid').order('created_at', { ascending: true }),
     sb.from('tasks').select('*').eq('parent_id', familyParentId).order('created_at', { ascending: true }),
     sb.from('rewards').select('*').eq('parent_id', familyParentId).order('cost', { ascending: true }),
     sb.from('redemptions').select('*').eq('parent_id', familyParentId).order('created_at', { ascending: false }),
   ]);
 
+  if ([parentRes, kidsRes, tasksRes, rewardsRes, claimsRes].some(result => result.error)) {
+    showToast('Family data could not be refreshed. Reload to check the latest changes.');
+    return false;
+  }
   const parentRow = parentRes.data;
   const kidRows = kidsRes.data || [];
   const taskRows = tasksRes.data || [];
   const rewardRows = rewardsRes.data || [];
   const claimRows = claimsRes.data || [];
 
+  const paths = taskRows.filter(t => t.status === 'pending' && t.photo_url).map(t => t.photo_url);
+  const proofs = new Map();
+  if (paths.length) {
+    const { data, error } = await sb.storage.from('chore-proofs').createSignedUrls(paths, 3600);
+    for (const entry of data || []) {
+      if (entry.signedUrl) proofs.set(entry.path, entry.signedUrl);
+    }
+    if (error || paths.some(path => !proofs.has(path))) showToast('Some photos could not be loaded. Refresh to retry.');
+  }
   const kidsMap = {};
   const mappedKids = kidRows.map((k) => {
     const mapped = {
@@ -242,7 +255,6 @@ async function syncFamilyState(authUser) {
       parentId: k.parent_id,
       name: k.display_name,
       username: k.username || '',
-      password: k.kid_password || '••••',
       avatar: k.avatar || '🦊',
       starBalance: k.stars || 0,
     };
@@ -271,7 +283,7 @@ async function syncFamilyState(authUser) {
       requiresVerification: t.requires_verification,
       verificationMethod: t.verification_method || 'approve',
       status: t.status || 'todo',
-      proofImage: t.photo_url || null,
+      proofImage: proofs.get(t.photo_url) || null,
       proofNote: t.proof_note || '',
       submittedAt: t.submitted_at ? formatLocalTimestamp(t.submitted_at) : null,
       feedbackNote: t.feedback || '',
@@ -341,9 +353,10 @@ function subscribeToFamilyRealtime() {
 
 async function handleLiveChange() {
   const { data: { user } } = await sb.auth.getUser();
-  if (!user) return;
-  await syncFamilyState(user);
+  if (!user || user.id !== session?.userId) return false;
+  if (await syncFamilyState(user) === false || !session) return false;
   renderApp();
+  return true;
 }
 
 // =========================================================================
@@ -497,9 +510,14 @@ async function logout() {
     realtimeChannel = null;
   }
   await sb.auth.signOut();
+  closeModal();
+  closeLightbox();
+  document.getElementById('lightbox-img').removeAttribute('src');
+  document.getElementById('parent-pending-tasks-list').replaceChildren();
+  pendingUploadBlob = pendingUploadDataUrl = null;
+  document.querySelectorAll('input[type="password"]').forEach(input => { input.value = ''; });
   session = null;
   appData = createEmptyData();
-  overviewPwdVisible = false;
   renderApp();
   showToast('Signed out.');
 }
@@ -510,7 +528,6 @@ async function logout() {
 
 function selectKidTab(kidId) {
   session.selectedKidId = kidId;
-  overviewPwdVisible = false;
   saveSelectedKidPreference();
   renderParentDashboard();
 }
@@ -541,7 +558,7 @@ function openAddKidModal() {
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">Password (min 6 chars)</label>
-          <input id="modal-kid-password" type="text" required minlength="6" placeholder="e.g., maya123" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+          <input id="modal-kid-password" type="password" autocomplete="new-password" required minlength="6" placeholder="e.g., maya123" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
         </div>
       </div>
       <div>
@@ -561,7 +578,7 @@ async function handleCreateKid(event) {
   event.preventDefault();
   const name = document.getElementById('modal-kid-name').value.trim();
   const username = document.getElementById('modal-kid-username').value.trim().toLowerCase();
-  const password = document.getElementById('modal-kid-password').value.trim();
+  const password = document.getElementById('modal-kid-password').value;
   const avatar = document.getElementById('modal-kid-avatar').value || '🦊';
   const starBalance = Math.max(0, parseInt(document.getElementById('modal-kid-stars').value, 10) || 0);
   const errEl = document.getElementById('modal-kid-error');
@@ -582,46 +599,15 @@ async function handleCreateKid(event) {
   if (submitBtn) submitBtn.disabled = true;
 
   try {
-    // Non-persisting client prevents signing the parent out when creating the kid's Auth user
-    const tempClient = createFamilyQuestClient({
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'kid-signup' },
-    });
-
-    const kidEmail = `${username}@${KID_EMAIL_DOMAIN}`;
-    const { data: authData, error: authError } = await tempClient.auth.signUp({
-      email: kidEmail,
-      password,
-    });
-
-    if (authError) {
-      errEl.textContent = authError.message.includes('already registered')
-        ? `Username "${username}" is already taken.`
-        : authError.message;
-      errEl.classList.remove('hidden');
-      return;
-    }
-
-    const { error: profileError } = await sb.from('profiles').insert({
-      id: authData.user.id,
-      role: 'kid',
-      display_name: name,
-      username,
-      kid_password: password,
-      avatar,
-      parent_id: session.userId,
-      stars: starBalance,
-    });
-
-    if (profileError) {
-      errEl.textContent = profileError.message;
-      errEl.classList.remove('hidden');
-      return;
-    }
-
-    session.selectedKidId = authData.user.id;
+    const created = await manageKid({ name, username, password, avatar, starBalance });
+    session.selectedKidId = created.id;
     saveSelectedKidPreference();
     const { data: { user } } = await sb.auth.getUser();
-    await syncFamilyState(user);
+    if (await syncFamilyState(user) === false || !appData.kids.some(k => k.id === created.id)) {
+      closeModal();
+      showToast('Account created. Reload to refresh your family.');
+      return;
+    }
 
     closeModal();
     renderParentDashboard();
@@ -661,8 +647,8 @@ function openEditCurrentKidModal() {
           <input id="edit-kid-un" type="text" readonly value="${escapeHtml(kid.username)}" title="Username is fixed after creation" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">Saved Password</label>
-          <input id="edit-kid-pw" type="text" readonly value="${escapeHtml(kid.password)}" title="Delete and recreate kid profile to reset login password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-sm" />
+          <label class="block text-xs font-bold text-slate-600 mb-1">New password (optional)</label>
+          <input id="edit-kid-pw" type="password" autocomplete="new-password" minlength="6" placeholder="Leave unchanged" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-sm" />
         </div>
       </div>
       <p id="edit-kid-err" class="hidden text-xs text-rose-600 font-semibold"></p>
@@ -684,6 +670,7 @@ async function handleUpdateKid(event, kidId) {
 
   const name = document.getElementById('edit-kid-nm').value.trim();
   const avatar = document.getElementById('edit-kid-av').value;
+  const password = document.getElementById('edit-kid-pw').value;
   const errEl = document.getElementById('edit-kid-err');
 
   const { error } = await sb
@@ -697,6 +684,15 @@ async function handleUpdateKid(event, kidId) {
     return;
   }
 
+  if (password) {
+    try {
+      await manageKid({ kidId, password });
+    } catch (error) {
+      errEl.textContent = 'Profile saved. Password reset failed. ' + error.message;
+      errEl.classList.remove('hidden');
+      return;
+    }
+  }
   kid.name = name;
   kid.avatar = avatar;
   closeModal();
@@ -740,22 +736,26 @@ async function deleteKidProfile(kidId) {
   showToast('Removed kid profile.');
 }
 
-function toggleOverviewPassword() {
-  overviewPwdVisible = !overviewPwdVisible;
-  renderParentDashboard();
+async function manageKid(body) {
+  const { data, error } = await sb.functions.invoke('manage-kid', { body });
+  if (error || !data?.id) {
+    const detail = await error?.context?.json?.().catch(() => null);
+    throw new Error(detail?.error || data?.error || 'Account request failed. Refresh to check before retrying.');
+  }
+  return data;
 }
 
 function copyCurrentKidCredentials() {
   const kid = appData.kids.find((k) => k.id === session.selectedKidId);
   if (!kid) return;
-  const text = `FamilyQuest Kid Login — Username: ${kid.username} | Password: ${kid.password}`;
+  const text = kid.username;
   const ta = document.createElement('textarea');
   ta.value = text;
   document.body.appendChild(ta);
   ta.select();
   try {
     document.execCommand('copy');
-    showToast('Copied kid username & password!');
+    showToast('Copied kid username!');
   } catch (e) {
     showToast('Unable to copy.');
   }
@@ -765,21 +765,34 @@ function copyCurrentKidCredentials() {
 async function adjustKidStars(delta) {
   const kid = appData.kids.find((k) => k.id === session.selectedKidId);
   if (!kid) return;
-  const nextBalance = Math.max(0, (kid.starBalance || 0) + delta);
+  await walletAction('adjust', kid.id, { p_amount: delta }, 'Star balance updated.');
+}
 
-  const { error } = await sb
-    .from('profiles')
-    .update({ stars: nextBalance })
-    .eq('id', kid.id);
-
-  if (error) {
-    showToast(`Failed to adjust stars: ${error.message}`);
-    return;
+// Read back committed state instead of guessing the balance after concurrent changes.
+const walletRequests = new Set();
+async function walletAction(action, id, args, message) {
+  const key = action + ':' + id;
+  if (walletRequests.has(key)) return false;
+  walletRequests.add(key);
+  try {
+    const { error } = await sb.rpc('family_wallet', { p_action: action, p_id: id, ...args });
+    if (error) {
+      showToast(error.message);
+      await handleLiveChange();
+      return false;
+    }
+    if (!await handleLiveChange()) {
+      showToast('Change saved. Reload to see your updated balance.');
+      return false;
+    }
+    showToast(message);
+    return true;
+  } catch {
+    showToast('Could not confirm the result. Refresh before trying again.');
+    return false;
+  } finally {
+    walletRequests.delete(key);
   }
-
-  kid.starBalance = nextBalance;
-  renderParentDashboard();
-  showToast(`${delta > 0 ? '+' : ''}${delta} ⭐ adjusted for ${kid.name}.`);
 }
 
 // =========================================================================
@@ -1069,33 +1082,7 @@ async function deleteTask(taskId) {
 // --- PENDING APPROVALS QUEUE ACTIONS ---
 
 async function approvePendingTask(taskId) {
-  const task = appData.tasks.find((t) => t.id === taskId);
-  if (!task) return;
-  const kid = appData.kids.find((k) => k.id === task.kidId);
-
-  const { error } = await sb
-    .from('tasks')
-    .update({ status: 'verified', feedback: '' })
-    .eq('id', taskId);
-
-  if (error) {
-    showToast(`Approval failed: ${error.message}`);
-    return;
-  }
-
-  task.status = 'verified';
-  task.feedbackNote = '';
-
-  if (task.role === 'bonus' && task.stars > 0 && kid) {
-    const nextStars = (kid.starBalance || 0) + task.stars;
-    await sb.from('profiles').update({ stars: nextStars }).eq('id', kid.id);
-    kid.starBalance = nextStars;
-    showToast(`✅ Approved "${task.title}"! +${task.stars} ⭐ added to ${kid.name}'s wallet!`);
-  } else {
-    showToast(`✅ Verified Mandatory chore "${task.title}"!`);
-  }
-
-  renderParentDashboard();
+  await walletAction('approve', taskId, {}, 'Chore approved!');
 }
 
 function toggleInlineRejectBox(taskId) {
@@ -1261,44 +1248,11 @@ async function deleteReward(rewardId) {
 }
 
 async function fulfillClaimedReward(claimId) {
-  const claim = appData.claimedRewards.find((c) => c.id === claimId);
-  if (!claim) return;
-
-  const { error } = await sb
-    .from('redemptions')
-    .update({ status: 'fulfilled' })
-    .eq('id', claimId);
-
-  if (error) {
-    showToast(`Failed to mark fulfilled: ${error.message}`);
-    return;
-  }
-
-  claim.status = 'fulfilled';
-  renderParentDashboard();
-  showToast(`🎉 Marked "${claim.rewardTitle}" as fulfilled!`);
+  await walletAction('fulfill', claimId, {}, 'Reward fulfilled!');
 }
 
 async function refundClaimedReward(claimId) {
-  const claim = appData.claimedRewards.find((c) => c.id === claimId);
-  if (!claim) return;
-  const kid = appData.kids.find((k) => k.id === claim.kidId);
-
-  const { error } = await sb.from('redemptions').delete().eq('id', claimId);
-  if (error) {
-    showToast(`Refund failed: ${error.message}`);
-    return;
-  }
-
-  if (kid) {
-    const refundedBalance = (kid.starBalance || 0) + claim.cost;
-    await sb.from('profiles').update({ stars: refundedBalance }).eq('id', kid.id);
-    kid.starBalance = refundedBalance;
-  }
-
-  appData.claimedRewards = appData.claimedRewards.filter((c) => c.id !== claimId);
-  renderParentDashboard();
-  showToast(`Refunded ${claim.cost} ⭐ back to ${kid ? kid.name : 'kid'}.`);
+  await walletAction('refund', claimId, {}, 'Stars refunded!');
 }
 
 // =========================================================================
@@ -1326,30 +1280,7 @@ async function handleKidChoreAction(taskId) {
 
   // Case 1: Auto-Verified (requiresVerification === false)
   if (!task.requiresVerification) {
-    const { error } = await sb
-      .from('tasks')
-      .update({ status: 'verified', feedback: '' })
-      .eq('id', task.id);
-
-    if (error) {
-      showToast(`Could not complete task: ${error.message}`);
-      return;
-    }
-
-    task.status = 'verified';
-    task.feedbackNote = '';
-
-    if (task.role === 'bonus' && task.stars > 0) {
-      const nextStars = (kid.starBalance || 0) + task.stars;
-      await sb.from('profiles').update({ stars: nextStars }).eq('id', kid.id);
-      kid.starBalance = nextStars;
-      showToast(`⭐ Awesome! You earned +${task.stars} ⭐!`);
-    } else {
-      showToast(`✅ Completed "${task.title}"!`);
-    }
-
-    renderKidDashboard();
-
+    if (!await walletAction('complete', task.id, {}, 'Chore completed!')) return;
     const mandatoryAfter = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
     const isUnlockedNow = mandatoryAfter.length > 0 && mandatoryAfter.every((t) => t.status === 'verified');
     if (isUnlockedNow && !wasUnlockedBefore) {
@@ -1560,7 +1491,7 @@ async function submitKidPhotoProof(event, taskId) {
     const filePath = `${session.userId}/${task.id}-${Date.now()}.jpg`;
     const { error: uploadError } = await sb.storage
       .from('chore-proofs')
-      .upload(filePath, pendingUploadBlob, { contentType: 'image/jpeg', upsert: true });
+      .upload(filePath, pendingUploadBlob, { contentType: 'image/jpeg', upsert: false });
 
     if (uploadError) {
       errEl.textContent = `Upload failed: ${uploadError.message}`;
@@ -1568,7 +1499,6 @@ async function submitKidPhotoProof(event, taskId) {
       return;
     }
 
-    const { data: urlData } = sb.storage.from('chore-proofs').getPublicUrl(filePath);
     const proofNote = document.getElementById('kid-upload-note').value.trim();
     const submittedAt = new Date().toISOString();
 
@@ -1576,21 +1506,22 @@ async function submitKidPhotoProof(event, taskId) {
       .from('tasks')
       .update({
         status: 'pending',
-        photo_url: urlData.publicUrl,
+        photo_url: filePath,
         proof_note: proofNote,
         submitted_at: submittedAt,
         feedback: '',
       })
-      .eq('id', task.id);
+      .eq('id', task.id).select('id').single();
 
     if (updateError) {
+      await sb.storage.from('chore-proofs').remove([filePath]);
       errEl.textContent = `Save failed: ${updateError.message}`;
       errEl.classList.remove('hidden');
       return;
     }
 
     task.status = 'pending';
-    task.proofImage = urlData.publicUrl;
+    task.proofImage = pendingUploadDataUrl;
     task.proofNote = proofNote;
     task.submittedAt = formatLocalTimestamp(submittedAt);
     task.feedbackNote = '';
@@ -1629,52 +1560,9 @@ async function redeemStoreReward(rewardId) {
     return;
   }
 
-  const nextBalance = kid.starBalance - reward.cost;
-
-  const { error: balanceError } = await sb
-    .from('profiles')
-    .update({ stars: nextBalance })
-    .eq('id', kid.id);
-
-  if (balanceError) {
-    showToast(`Could not redeem reward: ${balanceError.message}`);
-    return;
-  }
-
-  const { data: claimRow, error: claimError } = await sb
-    .from('redemptions')
-    .insert({
-      parent_id: kid.parentId,
-      kid_id: kid.id,
-      reward_title: reward.title,
-      reward_icon: reward.icon,
-      cost: reward.cost,
-      status: 'claimed',
-    })
-    .select()
-    .single();
-
-  if (claimError) {
-    showToast(`Reward claim error: ${claimError.message}`);
-    return;
-  }
-
-  kid.starBalance = nextBalance;
-  appData.claimedRewards.unshift({
-    id: claimRow.id,
-    kidId: kid.id,
-    kidName: kid.name,
-    kidAvatar: kid.avatar,
-    rewardTitle: reward.title,
-    rewardIcon: reward.icon,
-    cost: reward.cost,
-    claimedAt: claimRow.created_at ? formatLocalTimestamp(claimRow.created_at) : 'Recently',
-    status: 'claimed',
-  });
-
-  renderKidDashboard();
-  launchConfetti();
-  showToast(`🎉 Redeemed "${reward.title}" for ${reward.cost} ⭐!`);
+  if (await walletAction('redeem', rewardId, {
+    p_amount: reward.cost, p_expected: kid.starBalance
+  }, 'Reward redeemed!')) launchConfetti();
 }
 
 // =========================================================================
@@ -1799,8 +1687,6 @@ function renderParentDashboard() {
   document.getElementById('overview-kid-avatar').textContent = kid.avatar;
   document.getElementById('overview-kid-name').textContent = kid.name;
   document.getElementById('overview-kid-username').textContent = kid.username;
-  document.getElementById('overview-kid-password').textContent = overviewPwdVisible ? kid.password : '••••';
-  document.getElementById('overview-pwd-toggle').textContent = overviewPwdVisible ? 'Hide' : 'Show';
   document.getElementById('overview-kid-stars').textContent = `${kid.starBalance} ⭐`;
 
   const gkPill = document.getElementById('overview-gatekeeper-pill');
@@ -2313,6 +2199,7 @@ function openModal(title, html) {
 }
 
 function closeModal() {
+  document.getElementById('modal-body').replaceChildren();
   const m = document.getElementById('app-modal');
   m.classList.add('hidden');
   m.classList.remove('flex');
