@@ -583,8 +583,8 @@ async function handleCreateKid(event) {
 
   try {
     // Non-persisting client prevents signing the parent out when creating the kid's Auth user
-    const tempClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
+    const tempClient = createFamilyQuestClient({
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'kid-signup' },
     });
 
     const kidEmail = `${username}@${KID_EMAIL_DOMAIN}`;
@@ -626,6 +626,9 @@ async function handleCreateKid(event) {
     closeModal();
     renderParentDashboard();
     showToast(`Created account for ${name}!`);
+  } catch (error) {
+    errEl.textContent = error.message || 'Could not finish creating the kid profile.';
+    errEl.classList.remove('hidden');
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
