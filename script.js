@@ -202,13 +202,13 @@ async function syncFamilyState(authUser) {
     .from('profiles')
     .select(PROFILE_FIELDS)
     .eq('id', authUser.id)
-    .single();
+    .maybeSingle();
 
   if (profileErr || !myProfile) {
     console.error('Failed to fetch user profile:', profileErr);
     appData = createEmptyData();
     session = null;
-    return;
+    return false;
   }
 
   if (myProfile.role === 'parent') {
@@ -244,6 +244,9 @@ async function syncFamilyState(authUser) {
   }
   const parentRow = parentRes.data;
   const kidRows = kidsRes.data || [];
+  if (myProfile.role === 'kid' && !kidRows.some(k => k.id === myProfile.id)) {
+    return false;
+  }
   const taskRows = tasksRes.data || [];
   const rewardRows = rewardsRes.data || [];
   const claimRows = claimsRes.data || [];
@@ -412,8 +415,7 @@ async function handleParentSignIn(event) {
       return;
     }
 
-    await syncFamilyState(data.user);
-    if (!session || session.role !== 'parent') {
+    if (await syncFamilyState(data.user) === false || session?.role !== 'parent') {
       await sb.auth.signOut();
       errEl.textContent = 'This account is not registered as a Parent account.';
       errEl.classList.remove('hidden');
@@ -466,7 +468,12 @@ async function handleParentSignUp(event) {
       return;
     }
 
-    await syncFamilyState(data.user);
+    if (await syncFamilyState(data.user) === false || session?.role !== 'parent') {
+      await sb.auth.signOut();
+      errEl.textContent = 'Account registered, but the family could not load. Please sign in again.';
+      errEl.classList.remove('hidden');
+      return;
+    }
     subscribeToFamilyRealtime();
     event.target.reset();
     showToast('Parent account created! Add a kid profile to get started.');
@@ -496,10 +503,9 @@ async function handleKidSignIn(event) {
       return;
     }
 
-    await syncFamilyState(data.user);
-    if (!session || session.role !== 'kid') {
+    if (await syncFamilyState(data.user) === false || session?.role !== 'kid') {
       await sb.auth.signOut();
-      errEl.textContent = 'Could not load Kid Zone profile.';
+      errEl.textContent = 'Login accepted, but the child profile could not load. Ask your parent to check the family list.';
       errEl.classList.remove('hidden');
       return;
     }
@@ -609,15 +615,13 @@ async function handleCreateKid(event) {
 
   try {
     const created = await manageKid({ name, username, password, avatar, starBalance });
+    const { data: { user } } = await sb.auth.getUser();
+    if (!user || await syncFamilyState(user) === false ||
+        !appData.kids.some(k => k.id === created.id && k.parentId === user.id && k.username === username)) {
+      throw new Error('Could not verify the child profile. The username may already be registered. Refresh the family list before trying again.');
+    }
     session.selectedKidId = created.id;
     saveSelectedKidPreference();
-    const { data: { user } } = await sb.auth.getUser();
-    if (await syncFamilyState(user) === false || !appData.kids.some(k => k.id === created.id)) {
-      closeModal();
-      showToast('Account created. Reload to refresh your family.');
-      return;
-    }
-
     closeModal();
     renderParentDashboard();
     showToast(`Created account for ${name}!`);
@@ -2303,8 +2307,11 @@ function escapeHtml(str) {
 window.onload = async function () {
   const { data: { session: activeSession } } = await sb.auth.getSession();
   if (activeSession && activeSession.user) {
-    await syncFamilyState(activeSession.user);
-    subscribeToFamilyRealtime();
+    if (await syncFamilyState(activeSession.user) === false) {
+      showToast('Unable to load your family. Please sign in again.');
+    } else {
+      subscribeToFamilyRealtime();
+    }
   }
   renderApp();
 };
