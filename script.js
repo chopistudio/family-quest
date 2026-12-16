@@ -139,6 +139,15 @@ function getCategoryDisplay(category) {
   return emoji ? `${emoji} ${category}` : category;
 }
 
+function sortTasksByCategory(tasks) {
+  const categoryIndex = new Map(CATEGORIES.map((category, index) => [category, index]));
+  return [...tasks].sort((a, b) => {
+    const aIndex = categoryIndex.has(a.category) ? categoryIndex.get(a.category) : CATEGORIES.length;
+    const bIndex = categoryIndex.has(b.category) ? categoryIndex.get(b.category) : CATEGORIES.length;
+    return aIndex - bIndex;
+  });
+}
+
 const PHOTO_KEYWORDS = ['vacuum', 'clean', 'wash', 'bed', 'tidy', 'room', 'dishes', 'car', 'floor', 'trash'];
 const APPROVE_KEYWORDS = ['homework', 'read', 'practice', 'study', 'math', 'piano', 'kind'];
 
@@ -1679,8 +1688,8 @@ function renderParentDashboard() {
   if (!kid) return;
 
   const kidTasks = appData.tasks.filter((t) => t.kidId === kid.id);
-  const mandatoryTasks = kidTasks.filter((t) => t.role === 'mandatory');
-  const bonusTasks = kidTasks.filter((t) => t.role === 'bonus');
+  const mandatoryTasks = sortTasksByCategory(kidTasks.filter((t) => t.role === 'mandatory'));
+  const bonusTasks = sortTasksByCategory(kidTasks.filter((t) => t.role === 'bonus'));
   const unverifiedMandatory = mandatoryTasks.filter((t) => t.status !== 'verified');
 
   // Populate Selected Child Overview Card
@@ -1938,8 +1947,8 @@ function renderKidDashboard() {
   document.getElementById('kid-store-wallet-pill').textContent = `Wallet: ${kid.starBalance} ⭐`;
 
   const myTasks = appData.tasks.filter((t) => t.kidId === kid.id);
-  const mandatoryTasks = myTasks.filter((t) => t.role === 'mandatory');
-  const bonusTasks = myTasks.filter((t) => t.role === 'bonus');
+  const mandatoryTasks = sortTasksByCategory(myTasks.filter((t) => t.role === 'mandatory'));
+  const bonusTasks = sortTasksByCategory(myTasks.filter((t) => t.role === 'bonus'));
 
   const mandTotal = mandatoryTasks.length;
   const mandVerified = mandatoryTasks.filter((t) => t.status === 'verified').length;
