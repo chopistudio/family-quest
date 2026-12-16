@@ -307,6 +307,7 @@ async function syncFamilyState(authUser) {
       icon: r.icon || '🎁',
       cost: r.cost,
       description: r.description || '',
+      gateCategories: r.gate_categories ?? (r.gate_category ? [r.gate_category] : []),
     })),
     claimedRewards: claimRows.map((c) => {
       const k = kidsMap[c.kid_id] || { name: 'Kid', avatar: '🦊' };
@@ -1140,8 +1141,62 @@ async function submitRejectTask(taskId) {
 
 // --- REWARD STORE & CLAIMED REWARDS QUEUE ACTIONS ---
 
+function gateOptions(selected = []) {
+  return `<legend class="text-xs font-bold text-slate-700">Gatekeeper categories</legend>
+    <p class="mt-1 mb-2 text-xs text-slate-600">Choose one or more. Kids must finish every selected category. Assign at least one Must-Do in each.</p>
+    <div class="grid sm:grid-cols-2 gap-2" onchange="syncGateOptions(event.target)">
+      ${['', ...CATEGORIES].map(category => `
+        <label class="flex items-center gap-2 p-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold cursor-pointer has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-50 ${category ? '' : 'sm:col-span-2'}">
+          <input type="checkbox" class="h-4 w-4 accent-indigo-600" value="${category}"
+            ${(category ? selected.includes(category) : !selected.length) ? 'checked' : ''}>
+          ${category ? getCategoryDisplay(category) : 'All categories (all assigned Must-Dos)'}
+        </label>`).join('')}
+    </div>`;
+}
+
+function syncGateOptions(input) {
+  const [all, ...choices] = input.parentElement.parentElement.querySelectorAll('input');
+  if (input === all && all.checked) choices.forEach(choice => choice.checked = false);
+  all.checked = !choices.some(choice => choice.checked);
+}
+
+function selectedGates(id) {
+  return [...document.getElementById(id).querySelectorAll('input:checked')]
+    .map(input => input.value).filter(Boolean);
+}
+
+function rewardGate(reward, kidId) {
+  const categories = reward.gateCategories || [];
+  const tasks = appData.tasks.filter(t => t.kidId === kidId && t.role === 'mandatory');
+  const groups = categories.length
+    ? categories.map(category => categoryGate(category, tasks.filter(t => t.category === category)))
+    : [categoryGate('', tasks)];
+  const remaining = groups.filter(group => !group.unlocked);
+  return {
+    groups,
+    label: groups.map(group => group.label).join(' + '),
+    unlocked: !remaining.length,
+    lockReason: remaining.some(group => group.missing) ? 'Waiting for a quest' :
+      remaining.some(group => group.todo) ? 'Finish Must-Dos First' : 'Waiting for approval',
+  };
+}
+
+function categoryGate(category, tasks) {
+  const verified = tasks.filter(t => t.status === 'verified').length;
+  const pending = tasks.filter(t => t.status === 'pending').length;
+  const missing = Boolean(category && !tasks.length);
+  const label = category ? getCategoryDisplay(category) : 'All categories';
+  const unlocked = !missing && verified === tasks.length;
+  const progress = missing ? 'Ask a parent to add a Must-Do quest here.' :
+    !tasks.length ? 'No Must-Dos required' :
+    `${verified} of ${tasks.length} Must-Dos verified` +
+    (pending ? ` · ${pending} awaiting approval` : '');
+  return { label, unlocked, progress, missing, todo: verified + pending < tasks.length };
+}
+
 async function handleCreateReward(event) {
   event.preventDefault();
+  const gateCategories = selectedGates('new-reward-gate');
   const icon = document.getElementById('new-reward-icon').value || '🎁';
   const title = document.getElementById('new-reward-title').value.trim();
   const cost = Math.max(5, parseInt(document.getElementById('new-reward-cost').value, 10) || 25);
@@ -1157,6 +1212,7 @@ async function handleCreateReward(event) {
       icon,
       cost,
       description,
+      ...(gateCategories.length && { gate_categories: gateCategories }),
     })
     .select()
     .single();
@@ -1166,7 +1222,9 @@ async function handleCreateReward(event) {
     return;
   }
 
+  appData.rewards = appData.rewards.filter(r => r.id !== inserted.id);
   appData.rewards.push({
+    gateCategories,
     id: inserted.id,
     parentId: session.userId,
     title,
@@ -1176,6 +1234,7 @@ async function handleCreateReward(event) {
   });
 
   document.getElementById('new-reward-title').value = '';
+  document.getElementById('new-reward-gate').innerHTML = gateOptions();
   document.getElementById('new-reward-desc').value = '';
   renderParentDashboard();
   showToast(`Added "${title}" (${cost} ⭐) to Reward Store!`);
@@ -1206,6 +1265,7 @@ function openEditRewardModal(rewardId) {
         <label class="block text-xs font-bold text-slate-600 mb-1">Star Cost ⭐</label>
         <input id="ed-r-cost" type="number" min="5" max="1000" required value="${rew.cost}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
       </div>
+      <fieldset id="ed-r-gate">${gateOptions(rew.gateCategories)}</fieldset>
       <div>
         <label class="block text-xs font-bold text-slate-600 mb-1">Description</label>
         <input id="ed-r-desc" type="text" value="${escapeHtml(rew.description || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
@@ -1224,13 +1284,15 @@ async function handleUpdateReward(event, rewardId) {
   if (!rew) return;
 
   const icon = document.getElementById('ed-r-icon').value;
+  const gateCategories = selectedGates('ed-r-gate');
   const title = document.getElementById('ed-r-title').value.trim();
   const cost = Math.max(5, parseInt(document.getElementById('ed-r-cost').value, 10) || 25);
   const description = document.getElementById('ed-r-desc').value.trim();
 
   const { error } = await sb
     .from('rewards')
-    .update({ icon, title, cost, description })
+    .update({ icon, title, cost, description,
+      ...((gateCategories.length || rew.gateCategories?.length) && { gate_categories: gateCategories }) })
     .eq('id', rewardId);
 
   if (error) {
@@ -1242,6 +1304,7 @@ async function handleUpdateReward(event, rewardId) {
   rew.title = title;
   rew.cost = cost;
   rew.description = description;
+  rew.gateCategories = gateCategories;
 
   closeModal();
   renderParentDashboard();
@@ -1288,17 +1351,15 @@ async function handleKidChoreAction(taskId) {
     return;
   }
 
-  const mandatoryBefore = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
-  const wasUnlockedBefore = mandatoryBefore.length === 0 || mandatoryBefore.every((t) => t.status === 'verified');
+  const lockedRewards = appData.rewards.filter(r => r.parentId === kid.parentId && !rewardGate(r, kid.id).unlocked);
 
   // Case 1: Auto-Verified (requiresVerification === false)
   if (!task.requiresVerification) {
     if (!await walletAction('complete', task.id, {}, 'Chore completed!')) return;
-    const mandatoryAfter = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
-    const isUnlockedNow = mandatoryAfter.length > 0 && mandatoryAfter.every((t) => t.status === 'verified');
-    if (isUnlockedNow && !wasUnlockedBefore) {
+    const unlocked = lockedRewards.filter(r => rewardGate(r, kid.id).unlocked);
+    if (unlocked.length) {
       launchConfetti();
-      showToast('🔓 All Must-Dos complete! Reward Store Unlocked!');
+      showToast(unlocked.length === 1 ? '🔓 One reward unlocked!' : `🔓 ${unlocked.length} rewards unlocked!`);
     }
     return;
   }
@@ -1560,11 +1621,10 @@ async function redeemStoreReward(rewardId) {
   const reward = appData.rewards.find((r) => r.id === rewardId);
   if (!kid || !reward) return;
 
-  const mandatoryTasks = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
-  const isGatekeeperUnlocked = mandatoryTasks.every((t) => t.status === 'verified');
-
-  if (!isGatekeeperUnlocked) {
-    showToast('🔒 Finish all Must-Do chores first to unlock the Reward Store!');
+  const gate = rewardGate(reward, kid.id);
+  if (!gate.unlocked) {
+    const next = gate.groups.find(group => !group.unlocked);
+    showToast('🔒 ' + next.label + ' · ' + next.progress);
     return;
   }
 
@@ -1705,10 +1765,10 @@ function renderParentDashboard() {
   const gkPill = document.getElementById('overview-gatekeeper-pill');
   if (unverifiedMandatory.length === 0) {
     gkPill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300';
-    gkPill.textContent = '🔓 Unlocked: All Must-Dos Verified';
+    gkPill.textContent = 'All Must-Dos Verified';
   } else {
     gkPill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300';
-    gkPill.textContent = `🔒 Locked: ${unverifiedMandatory.length} Must-Do Left`;
+    gkPill.textContent = `${unverifiedMandatory.length} Must-Do remaining`;
   }
 
   // Render Categorized Task Lists for Selected Kid
@@ -1731,6 +1791,8 @@ function renderParentDashboard() {
   const myRewards = appData.rewards.filter((r) => r.parentId === parent.id);
   document.getElementById('parent-store-count').textContent = `${myRewards.length} item${myRewards.length === 1 ? '' : 's'}`;
 
+  const gateSelect = document.getElementById('new-reward-gate');
+  if (!gateSelect.childElementCount) gateSelect.innerHTML = gateOptions();
   const storeListEl = document.getElementById('parent-store-list');
   storeListEl.innerHTML =
     myRewards.length === 0
@@ -1750,6 +1812,7 @@ function renderParentDashboard() {
                     ${rew.cost} ⭐
                   </span>
                 </div>
+                <p class="mt-1 text-xs font-semibold text-indigo-700">🛡️ ${escapeHtml(rewardGate(rew, kid.id).label)}</p>
                 ${rew.description ? `<p class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(rew.description)}</p>` : ''}
               </div>
             </div>
@@ -1957,9 +2020,9 @@ function renderKidDashboard() {
   const mandTotal = mandatoryTasks.length;
   const mandVerified = mandatoryTasks.filter((t) => t.status === 'verified').length;
   const mandPending = mandatoryTasks.filter((t) => t.status === 'pending').length;
-  const mandRemaining = mandTotal - mandVerified;
-
-  const isGatekeeperUnlocked = mandRemaining === 0;
+  const familyRewards = appData.rewards.filter(r => r.parentId === kid.parentId);
+  const gates = new Map(familyRewards.map(r => [r.id, rewardGate(r, kid.id)]));
+  const unlockedCount = [...gates.values()].filter(g => g.unlocked).length;
 
   // Update Dual-Segment Gatekeeper Progress Bar
   const verifiedPct = mandTotal > 0 ? Math.round((mandVerified / mandTotal) * 100) : 100;
@@ -1972,13 +2035,12 @@ function renderKidDashboard() {
 
   // Dynamic Lock / Unlock Banner
   const lockBanner = document.getElementById('kid-lock-status-banner');
-  if (isGatekeeperUnlocked) {
-    lockBanner.className = 'rounded-2xl p-4 bg-gradient-to-r from-emerald-50 to-amber-50 border-2 border-emerald-400 text-emerald-950 flex items-center gap-3 text-sm font-bold';
-    lockBanner.innerHTML = `<span class="text-2xl">🔓</span><span>All Must-Dos complete! Your <strong>${kid.starBalance} ⭐</strong> are unlocked and ready to spend below!</span>`;
-  } else {
-    lockBanner.className = 'rounded-2xl p-4 bg-amber-50 border-2 border-amber-300 text-amber-950 flex items-center gap-3 text-sm font-bold';
-    lockBanner.innerHTML = `<span class="text-2xl">🔒</span><span>Complete <strong>${mandRemaining}</strong> more Must-Do chore${mandRemaining === 1 ? '' : 's'} to unlock the Reward Store! Your <strong>${kid.starBalance} ⭐</strong> are safe in your wallet.</span>`;
-  }
+  lockBanner.className = 'rounded-2xl p-4 border text-sm font-bold ' +
+    (unlockedCount ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900');
+  lockBanner.textContent = familyRewards.length
+    ? (unlockedCount ? '🔓 ' : '🔒 ') + unlockedCount + ' of ' + familyRewards.length +
+      ' rewards unlocked. Check each reward for the Must-Dos and stars you need.'
+    : 'Your rewards will appear here when a parent adds them.';
 
   // Render Section 1: Must-Do Chores (Gatekeepers)
   const mandListEl = document.getElementById('kid-mandatory-list');
@@ -1995,23 +2057,23 @@ function renderKidDashboard() {
       : bonusTasks.map((t) => renderKidChoreCard(t)).join('');
 
   // Render Reward Store Grid
-  const familyRewards = appData.rewards.filter((r) => r.parentId === kid.parentId);
   const storeGridEl = document.getElementById('kid-reward-store-grid');
   storeGridEl.innerHTML =
     familyRewards.length === 0
       ? `<div class="col-span-full bg-white rounded-3xl p-8 border border-dashed border-slate-300 text-center text-sm text-slate-500">Your parent hasn't added any items to the Reward Store yet!</div>`
       : familyRewards
           .map((rew) => {
+            const gate = gates.get(rew.id);
             const canAfford = (kid.starBalance || 0) >= rew.cost;
             const missingStars = Math.max(0, rew.cost - (kid.starBalance || 0));
             const progressPct = Math.min(100, Math.round(((kid.starBalance || 0) / rew.cost) * 100));
 
             let ctaButtonHtml = '';
-            if (!isGatekeeperUnlocked) {
+            if (!gate.unlocked) {
               ctaButtonHtml = `
                 <button type="button" disabled
                   class="w-full py-2.5 px-3 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold cursor-not-allowed">
-                  🔒 Finish Must-Dos First
+                  🔒 ${gate.lockReason}
                 </button>`;
             } else if (!canAfford) {
               ctaButtonHtml = `
@@ -2034,7 +2096,7 @@ function renderKidDashboard() {
 
             return `
               <div class="bg-white rounded-3xl border-2 ${
-                isGatekeeperUnlocked && canAfford ? 'border-amber-300 shadow-md shadow-amber-100' : 'border-slate-200'
+                gate.unlocked && canAfford ? 'border-amber-300 shadow-md shadow-amber-100' : 'border-slate-200'
               } p-5 flex flex-col justify-between gap-4 transition">
                 <div class="space-y-2.5">
                   <div class="flex items-center justify-between">
@@ -2048,7 +2110,15 @@ function renderKidDashboard() {
                     ${rew.description ? `<p class="text-xs text-slate-500 mt-1">${escapeHtml(rew.description)}</p>` : ''}
                   </div>
                 </div>
-                <div>${ctaButtonHtml}</div>
+                <div class="space-y-3">
+                  <p class="text-xs font-bold text-slate-700">${gate.unlocked ? '🔓 Reward unlocked' : 'Complete all of these'}</p>
+                  ${gate.groups.map(group => `
+                    <div class="rounded-xl p-3 text-xs ${group.unlocked ? 'bg-emerald-50 text-emerald-900' : 'bg-indigo-50 text-indigo-900'}">
+                      <p class="font-bold">${escapeHtml(group.label)}${group.unlocked ? ' ✓ Done' : ''}</p>
+                      <p class="mt-1">${group.progress}</p>
+                    </div>`).join('')}
+                  ${ctaButtonHtml}
+                </div>
               </div>
             `;
           })
