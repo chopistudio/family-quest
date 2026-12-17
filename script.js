@@ -167,6 +167,10 @@ let smartSuggestionMethod = null;
 let pendingUploadDataUrl = null;
 let pendingUploadBlob = null;
 let realtimeChannel = null;
+let refreshTimer;
+let refreshVersion = 0;
+let foregroundSync = false;
+let refreshQueued = false;
 
 function saveSelectedKidPreference() {
   try {
@@ -191,7 +195,22 @@ function getSelectedKidPreference() {
 /**
  * Hydrates in-memory appData from Supabase for the currently signed-in parent or kid
  */
-async function syncFamilyState(authUser) {
+async function syncFamilyState(authUser, background = false) {
+  const version = ++refreshVersion;
+  if (background) return loadFamilyState(authUser, version);
+  foregroundSync = true;
+  try {
+    return await loadFamilyState(authUser, version);
+  } finally {
+    if (version === refreshVersion) {
+      foregroundSync = false;
+      if (refreshQueued) scheduleFamilyRefresh();
+      refreshQueued = false;
+    }
+  }
+}
+
+async function loadFamilyState(authUser, version) {
   if (!authUser) {
     appData = createEmptyData();
     session = null;
@@ -202,13 +221,17 @@ async function syncFamilyState(authUser) {
     .from('profiles')
     .select(PROFILE_FIELDS)
     .eq('id', authUser.id)
-    .single();
+    .maybeSingle();
 
+  if (version !== refreshVersion) return false;
   if (profileErr || !myProfile) {
     console.error('Failed to fetch user profile:', profileErr);
+    // A temporary connection failure must not disable future refreshes.
+    if (profileErr && session?.userId === authUser.id) return false;
     appData = createEmptyData();
     session = null;
-    return;
+    renderApp();
+    return false;
   }
 
   if (myProfile.role === 'parent') {
@@ -238,12 +261,16 @@ async function syncFamilyState(authUser) {
     sb.from('redemptions').select('*').eq('parent_id', familyParentId).order('created_at', { ascending: false }),
   ]);
 
+  if (version !== refreshVersion) return false;
   if ([parentRes, kidsRes, tasksRes, rewardsRes, claimsRes].some(result => result.error)) {
-    showToast('Family data could not be refreshed. Reload to check the latest changes.');
+    showToast('Unable to refresh family data. Check your connection.');
     return false;
   }
   const parentRow = parentRes.data;
   const kidRows = kidsRes.data || [];
+  if (myProfile.role === 'kid' && !kidRows.some(k => k.id === myProfile.id)) {
+    return false;
+  }
   const taskRows = tasksRes.data || [];
   const rewardRows = rewardsRes.data || [];
   const claimRows = claimsRes.data || [];
@@ -257,6 +284,7 @@ async function syncFamilyState(authUser) {
     }
     if (error || paths.some(path => !proofs.has(path))) showToast('Some photos could not be loaded. Refresh to retry.');
   }
+  if (version !== refreshVersion) return false;
   const kidsMap = {};
   const mappedKids = kidRows.map((k) => {
     const mapped = {
@@ -304,6 +332,7 @@ async function syncFamilyState(authUser) {
       icon: r.icon || '🎁',
       cost: r.cost,
       description: r.description || '',
+      gateCategories: r.gate_categories ?? (r.gate_category ? [r.gate_category] : []),
     })),
     claimedRewards: claimRows.map((c) => {
       const k = kidsMap[c.kid_id] || { name: 'Kid', avatar: '🦊' };
@@ -316,6 +345,7 @@ async function syncFamilyState(authUser) {
         rewardIcon: c.reward_icon || '🎁',
         cost: c.cost,
         claimedAt: c.created_at ? formatLocalTimestamp(c.created_at) : 'Recently',
+        createdAt: c.created_at,
         status: c.status || 'claimed',
       };
     }),
@@ -351,19 +381,49 @@ function subscribeToFamilyRealtime() {
   }
   if (!session) return;
 
-  realtimeChannel = sb
+  const channel = sb
     .channel('familyquest-live')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, handleLiveChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'redemptions' }, handleLiveChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, handleLiveChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'rewards' }, handleLiveChange)
-    .subscribe();
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, scheduleFamilyRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'redemptions' }, scheduleFamilyRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleFamilyRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'rewards' }, scheduleFamilyRefresh);
+  realtimeChannel = channel;
+  channel.subscribe(status => {
+    if (channel !== realtimeChannel) return;
+    if (status === 'SUBSCRIBED') scheduleFamilyRefresh();
+    if (status === 'CLOSED') realtimeChannel = null;
+  });
 }
 
-async function handleLiveChange() {
-  const { data: { user } } = await sb.auth.getUser();
-  if (!user || user.id !== session?.userId) return false;
-  if (await syncFamilyState(user) === false || !session) return false;
+// Mobile browsers can suspend a socket without delivering the missed events.
+function scheduleFamilyRefresh() {
+  if (!session || document.hidden || navigator.onLine === false || refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    if (!session || document.hidden || navigator.onLine === false) return;
+    if (foregroundSync) {
+      refreshQueued = true;
+      return;
+    }
+    if (!realtimeChannel) subscribeToFamilyRealtime();
+    handleLiveChange(true).catch(error => console.warn('Family refresh failed:', error));
+  }, 250);
+}
+
+async function handleLiveChange(background = false) {
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  const version = refreshVersion;
+  const { data: { session: active } } = await sb.auth.getSession();
+  const user = active?.user;
+  if (version !== refreshVersion || !user || user.id !== session?.userId) return false;
+  const previous = background && JSON.stringify(appData);
+  if (await syncFamilyState(user, background) === false || !session) return false;
+  if (background && previous === JSON.stringify(appData)) return true;
+  const pending = document.querySelector('[data-pending-task]');
+  if (pending && !appData.tasks.some(t => t.id === pending.dataset.pendingTask && t.status === 'pending')) {
+    closeModal();
+  }
   renderApp();
   return true;
 }
@@ -412,8 +472,7 @@ async function handleParentSignIn(event) {
       return;
     }
 
-    await syncFamilyState(data.user);
-    if (!session || session.role !== 'parent') {
+    if (await syncFamilyState(data.user) === false || session?.role !== 'parent') {
       await sb.auth.signOut();
       errEl.textContent = 'This account is not registered as a Parent account.';
       errEl.classList.remove('hidden');
@@ -466,7 +525,12 @@ async function handleParentSignUp(event) {
       return;
     }
 
-    await syncFamilyState(data.user);
+    if (await syncFamilyState(data.user) === false || session?.role !== 'parent') {
+      await sb.auth.signOut();
+      errEl.textContent = 'Account registered, but the family could not load. Please sign in again.';
+      errEl.classList.remove('hidden');
+      return;
+    }
     subscribeToFamilyRealtime();
     event.target.reset();
     showToast('Parent account created! Add a kid profile to get started.');
@@ -496,10 +560,9 @@ async function handleKidSignIn(event) {
       return;
     }
 
-    await syncFamilyState(data.user);
-    if (!session || session.role !== 'kid') {
+    if (await syncFamilyState(data.user) === false || session?.role !== 'kid') {
       await sb.auth.signOut();
-      errEl.textContent = 'Could not load Kid Zone profile.';
+      errEl.textContent = 'Login accepted, but the child profile could not load. Ask your parent to check the family list.';
       errEl.classList.remove('hidden');
       return;
     }
@@ -514,6 +577,11 @@ async function handleKidSignIn(event) {
 }
 
 async function logout() {
+  ++refreshVersion;
+  foregroundSync = refreshQueued = false;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  session = null;
   if (realtimeChannel) {
     sb.removeChannel(realtimeChannel);
     realtimeChannel = null;
@@ -525,7 +593,6 @@ async function logout() {
   document.getElementById('parent-pending-tasks-list').replaceChildren();
   pendingUploadBlob = pendingUploadDataUrl = null;
   document.querySelectorAll('input[type="password"]').forEach(input => { input.value = ''; });
-  session = null;
   appData = createEmptyData();
   renderApp();
   showToast('Signed out.');
@@ -609,15 +676,13 @@ async function handleCreateKid(event) {
 
   try {
     const created = await manageKid({ name, username, password, avatar, starBalance });
+    const { data: { user } } = await sb.auth.getUser();
+    if (!user || await syncFamilyState(user) === false ||
+        !appData.kids.some(k => k.id === created.id && k.parentId === user.id && k.username === username)) {
+      throw new Error('Could not verify the child profile. The username may already be registered. Refresh the family list before trying again.');
+    }
     session.selectedKidId = created.id;
     saveSelectedKidPreference();
-    const { data: { user } } = await sb.auth.getUser();
-    if (await syncFamilyState(user) === false || !appData.kids.some(k => k.id === created.id)) {
-      closeModal();
-      showToast('Account created. Reload to refresh your family.');
-      return;
-    }
-
     closeModal();
     renderParentDashboard();
     showToast(`Created account for ${name}!`);
@@ -1136,8 +1201,62 @@ async function submitRejectTask(taskId) {
 
 // --- REWARD STORE & CLAIMED REWARDS QUEUE ACTIONS ---
 
+function gateOptions(selected = []) {
+  return `<legend class="text-xs font-bold text-slate-700">Gatekeeper categories</legend>
+    <p class="mt-1 mb-2 text-xs text-slate-600">Choose one or more. Kids must finish every selected category. Assign at least one Must-Do in each.</p>
+    <div class="grid sm:grid-cols-2 gap-2" onchange="syncGateOptions(event.target)">
+      ${['', ...CATEGORIES].map(category => `
+        <label class="flex items-center gap-2 p-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold cursor-pointer has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-50 ${category ? '' : 'sm:col-span-2'}">
+          <input type="checkbox" class="h-4 w-4 accent-indigo-600" value="${category}"
+            ${(category ? selected.includes(category) : !selected.length) ? 'checked' : ''}>
+          ${category ? getCategoryDisplay(category) : 'All categories (all assigned Must-Dos)'}
+        </label>`).join('')}
+    </div>`;
+}
+
+function syncGateOptions(input) {
+  const [all, ...choices] = input.parentElement.parentElement.querySelectorAll('input');
+  if (input === all && all.checked) choices.forEach(choice => choice.checked = false);
+  all.checked = !choices.some(choice => choice.checked);
+}
+
+function selectedGates(id) {
+  return [...document.getElementById(id).querySelectorAll('input:checked')]
+    .map(input => input.value).filter(Boolean);
+}
+
+function rewardGate(reward, kidId) {
+  const categories = reward.gateCategories || [];
+  const tasks = appData.tasks.filter(t => t.kidId === kidId && t.role === 'mandatory');
+  const groups = categories.length
+    ? categories.map(category => categoryGate(category, tasks.filter(t => t.category === category)))
+    : [categoryGate('', tasks)];
+  const remaining = groups.filter(group => !group.unlocked);
+  return {
+    groups,
+    label: groups.map(group => group.label).join(' + '),
+    unlocked: !remaining.length,
+    lockReason: remaining.some(group => group.missing) ? 'Waiting for a quest' :
+      remaining.some(group => group.todo) ? 'Finish Must-Dos First' : 'Waiting for approval',
+  };
+}
+
+function categoryGate(category, tasks) {
+  const verified = tasks.filter(t => t.status === 'verified').length;
+  const pending = tasks.filter(t => t.status === 'pending').length;
+  const missing = Boolean(category && !tasks.length);
+  const label = category ? getCategoryDisplay(category) : 'All categories';
+  const unlocked = !missing && verified === tasks.length;
+  const progress = missing ? 'Ask a parent to add a Must-Do quest here.' :
+    !tasks.length ? 'No Must-Dos required' :
+    `${verified} of ${tasks.length} Must-Dos verified` +
+    (pending ? ` · ${pending} awaiting approval` : '');
+  return { label, unlocked, progress, missing, todo: verified + pending < tasks.length };
+}
+
 async function handleCreateReward(event) {
   event.preventDefault();
+  const gateCategories = selectedGates('new-reward-gate');
   const icon = document.getElementById('new-reward-icon').value || '🎁';
   const title = document.getElementById('new-reward-title').value.trim();
   const cost = Math.max(5, parseInt(document.getElementById('new-reward-cost').value, 10) || 25);
@@ -1153,6 +1272,7 @@ async function handleCreateReward(event) {
       icon,
       cost,
       description,
+      ...(gateCategories.length && { gate_categories: gateCategories }),
     })
     .select()
     .single();
@@ -1162,7 +1282,9 @@ async function handleCreateReward(event) {
     return;
   }
 
+  appData.rewards = appData.rewards.filter(r => r.id !== inserted.id);
   appData.rewards.push({
+    gateCategories,
     id: inserted.id,
     parentId: session.userId,
     title,
@@ -1172,6 +1294,7 @@ async function handleCreateReward(event) {
   });
 
   document.getElementById('new-reward-title').value = '';
+  document.getElementById('new-reward-gate').innerHTML = gateOptions();
   document.getElementById('new-reward-desc').value = '';
   renderParentDashboard();
   showToast(`Added "${title}" (${cost} ⭐) to Reward Store!`);
@@ -1202,6 +1325,7 @@ function openEditRewardModal(rewardId) {
         <label class="block text-xs font-bold text-slate-600 mb-1">Star Cost ⭐</label>
         <input id="ed-r-cost" type="number" min="5" max="1000" required value="${rew.cost}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold" />
       </div>
+      <fieldset id="ed-r-gate">${gateOptions(rew.gateCategories)}</fieldset>
       <div>
         <label class="block text-xs font-bold text-slate-600 mb-1">Description</label>
         <input id="ed-r-desc" type="text" value="${escapeHtml(rew.description || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
@@ -1220,13 +1344,15 @@ async function handleUpdateReward(event, rewardId) {
   if (!rew) return;
 
   const icon = document.getElementById('ed-r-icon').value;
+  const gateCategories = selectedGates('ed-r-gate');
   const title = document.getElementById('ed-r-title').value.trim();
   const cost = Math.max(5, parseInt(document.getElementById('ed-r-cost').value, 10) || 25);
   const description = document.getElementById('ed-r-desc').value.trim();
 
   const { error } = await sb
     .from('rewards')
-    .update({ icon, title, cost, description })
+    .update({ icon, title, cost, description,
+      ...((gateCategories.length || rew.gateCategories?.length) && { gate_categories: gateCategories }) })
     .eq('id', rewardId);
 
   if (error) {
@@ -1238,6 +1364,7 @@ async function handleUpdateReward(event, rewardId) {
   rew.title = title;
   rew.cost = cost;
   rew.description = description;
+  rew.gateCategories = gateCategories;
 
   closeModal();
   renderParentDashboard();
@@ -1284,17 +1411,15 @@ async function handleKidChoreAction(taskId) {
     return;
   }
 
-  const mandatoryBefore = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
-  const wasUnlockedBefore = mandatoryBefore.length === 0 || mandatoryBefore.every((t) => t.status === 'verified');
+  const lockedRewards = appData.rewards.filter(r => r.parentId === kid.parentId && !rewardGate(r, kid.id).unlocked);
 
   // Case 1: Auto-Verified (requiresVerification === false)
   if (!task.requiresVerification) {
     if (!await walletAction('complete', task.id, {}, 'Chore completed!')) return;
-    const mandatoryAfter = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
-    const isUnlockedNow = mandatoryAfter.length > 0 && mandatoryAfter.every((t) => t.status === 'verified');
-    if (isUnlockedNow && !wasUnlockedBefore) {
+    const unlocked = lockedRewards.filter(r => rewardGate(r, kid.id).unlocked);
+    if (unlocked.length) {
       launchConfetti();
-      showToast('🔓 All Must-Dos complete! Reward Store Unlocked!');
+      showToast(unlocked.length === 1 ? '🔓 One reward unlocked!' : `🔓 ${unlocked.length} rewards unlocked!`);
     }
     return;
   }
@@ -1336,7 +1461,7 @@ function openKidPendingModal(task) {
 
   openModal(
     'Waiting for Parent Approval',
-    `<div class="space-y-4">
+    `<div class="space-y-4" data-pending-task="${task.id}">
       <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-sm">
         ⏳ You submitted <strong>"${escapeHtml(task.title)}"</strong>${task.submittedAt ? ` (${task.submittedAt})` : ''}. Your parent will review it soon!
       </div>
@@ -1549,18 +1674,17 @@ async function submitKidPhotoProof(event, taskId) {
 }
 
 /**
- * Redeems a Reward Store item when Gatekeeper is unlocked & balance >= cost
+ * Opens a confirmation before redeeming an unlocked, affordable Reward Store item.
  */
 async function redeemStoreReward(rewardId) {
   const kid = appData.kids.find((k) => k.id === session.userId);
   const reward = appData.rewards.find((r) => r.id === rewardId);
   if (!kid || !reward) return;
 
-  const mandatoryTasks = appData.tasks.filter((t) => t.kidId === kid.id && t.role === 'mandatory');
-  const isGatekeeperUnlocked = mandatoryTasks.every((t) => t.status === 'verified');
-
-  if (!isGatekeeperUnlocked) {
-    showToast('🔒 Finish all Must-Do chores first to unlock the Reward Store!');
+  const gate = rewardGate(reward, kid.id);
+  if (!gate.unlocked) {
+    const next = gate.groups.find(group => !group.unlocked);
+    showToast('🔒 ' + next.label + ' · ' + next.progress);
     return;
   }
 
@@ -1569,9 +1693,62 @@ async function redeemStoreReward(rewardId) {
     return;
   }
 
+  openModal('Confirm Redemption', `
+    <div class="space-y-5">
+      <div class="text-center rounded-2xl bg-amber-50 border border-amber-200 p-5">
+        <div class="text-4xl mb-2">${escapeHtml(reward.icon)}</div>
+        <h4 class="font-display text-xl font-bold text-slate-900">${escapeHtml(reward.title)}</h4>
+        <p class="mt-2 text-sm text-slate-600">Redeem this reward for <strong class="text-amber-700">${reward.cost} ⭐</strong>?</p>
+      </div>
+      <p class="text-sm text-slate-600 text-center">Your balance will be <strong>${kid.starBalance - reward.cost} ⭐</strong> after redeeming.</p>
+      <div class="grid grid-cols-2 gap-3">
+        <button type="button" onclick="closeModal()"
+          class="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold cursor-pointer">
+          Not now
+        </button>
+        <button type="button" onclick="confirmRewardRedemption('${reward.id}', ${reward.cost})"
+          class="py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-sm font-bold cursor-pointer">
+          Confirm redeem
+        </button>
+      </div>
+    </div>
+  `);
+}
+
+async function confirmRewardRedemption(rewardId, confirmedCost) {
+  const kid = appData.kids.find((k) => k.id === session.userId);
+  const reward = appData.rewards.find((r) => r.id === rewardId);
+  if (!kid || !reward) {
+    closeModal();
+    showToast('This reward is no longer available. Refresh and try again.');
+    return;
+  }
+
+  const gate = rewardGate(reward, kid.id);
+  if (confirmedCost !== reward.cost || !gate.unlocked || (kid.starBalance || 0) < reward.cost) {
+    closeModal();
+    showToast('Your reward or star balance changed. Check the Reward Store and try again.');
+    await handleLiveChange();
+    return;
+  }
+
+  const previousClaimIds = new Set(appData.claimedRewards.map((claim) => claim.id));
+  closeModal();
   if (await walletAction('redeem', rewardId, {
     p_amount: reward.cost, p_expected: kid.starBalance
-  }, 'Reward redeemed!')) launchConfetti();
+  }, 'Reward redeemed!')) {
+    if (session?.userId !== kid.id) return;
+    launchConfetti();
+    const newClaim = appData.claimedRewards.find(
+      (claim) => claim.kidId === kid.id && !previousClaimIds.has(claim.id) &&
+        claim.rewardTitle === reward.title && claim.cost === reward.cost && claim.status === 'claimed'
+    );
+    if (newClaim) {
+      openRewardVoucher(newClaim.id);
+    } else {
+      showToast('Reward redeemed. Check My Vouchers for your ticket.');
+    }
+  }
 }
 
 // =========================================================================
@@ -1701,10 +1878,10 @@ function renderParentDashboard() {
   const gkPill = document.getElementById('overview-gatekeeper-pill');
   if (unverifiedMandatory.length === 0) {
     gkPill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300';
-    gkPill.textContent = '🔓 Unlocked: All Must-Dos Verified';
+    gkPill.textContent = 'All Must-Dos Verified';
   } else {
     gkPill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300';
-    gkPill.textContent = `🔒 Locked: ${unverifiedMandatory.length} Must-Do Left`;
+    gkPill.textContent = `${unverifiedMandatory.length} Must-Do remaining`;
   }
 
   // Render Categorized Task Lists for Selected Kid
@@ -1727,6 +1904,8 @@ function renderParentDashboard() {
   const myRewards = appData.rewards.filter((r) => r.parentId === parent.id);
   document.getElementById('parent-store-count').textContent = `${myRewards.length} item${myRewards.length === 1 ? '' : 's'}`;
 
+  const gateSelect = document.getElementById('new-reward-gate');
+  if (!gateSelect.childElementCount) gateSelect.innerHTML = gateOptions();
   const storeListEl = document.getElementById('parent-store-list');
   storeListEl.innerHTML =
     myRewards.length === 0
@@ -1746,6 +1925,7 @@ function renderParentDashboard() {
                     ${rew.cost} ⭐
                   </span>
                 </div>
+                <p class="mt-1 text-xs font-semibold text-indigo-700">🛡️ ${escapeHtml(rewardGate(rew, kid.id).label)}</p>
                 ${rew.description ? `<p class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(rew.description)}</p>` : ''}
               </div>
             </div>
@@ -1912,7 +2092,7 @@ function renderParentActionQueues(pendingTasks, activeClaims) {
               <p class="text-sm font-bold text-slate-900">
                 ${claim.kidAvatar} ${escapeHtml(claim.kidName)} claimed <span class="text-violet-700">${escapeHtml(claim.rewardTitle)}</span> — <strong>${claim.cost} ⭐</strong>
               </p>
-              <p class="text-xs text-slate-400 mt-0.5">Redeemed ${escapeHtml(claim.claimedAt)}</p>
+                <p class="text-xs text-slate-500 mt-0.5">Redeemed ${escapeHtml(claim.claimedAt)} · ${escapeHtml(voucherCode(claim))}</p>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
@@ -1953,9 +2133,9 @@ function renderKidDashboard() {
   const mandTotal = mandatoryTasks.length;
   const mandVerified = mandatoryTasks.filter((t) => t.status === 'verified').length;
   const mandPending = mandatoryTasks.filter((t) => t.status === 'pending').length;
-  const mandRemaining = mandTotal - mandVerified;
-
-  const isGatekeeperUnlocked = mandRemaining === 0;
+  const familyRewards = appData.rewards.filter(r => r.parentId === kid.parentId);
+  const gates = new Map(familyRewards.map(r => [r.id, rewardGate(r, kid.id)]));
+  const unlockedCount = [...gates.values()].filter(g => g.unlocked).length;
 
   // Update Dual-Segment Gatekeeper Progress Bar
   const verifiedPct = mandTotal > 0 ? Math.round((mandVerified / mandTotal) * 100) : 100;
@@ -1968,13 +2148,12 @@ function renderKidDashboard() {
 
   // Dynamic Lock / Unlock Banner
   const lockBanner = document.getElementById('kid-lock-status-banner');
-  if (isGatekeeperUnlocked) {
-    lockBanner.className = 'rounded-2xl p-4 bg-gradient-to-r from-emerald-50 to-amber-50 border-2 border-emerald-400 text-emerald-950 flex items-center gap-3 text-sm font-bold';
-    lockBanner.innerHTML = `<span class="text-2xl">🔓</span><span>All Must-Dos complete! Your <strong>${kid.starBalance} ⭐</strong> are unlocked and ready to spend below!</span>`;
-  } else {
-    lockBanner.className = 'rounded-2xl p-4 bg-amber-50 border-2 border-amber-300 text-amber-950 flex items-center gap-3 text-sm font-bold';
-    lockBanner.innerHTML = `<span class="text-2xl">🔒</span><span>Complete <strong>${mandRemaining}</strong> more Must-Do chore${mandRemaining === 1 ? '' : 's'} to unlock the Reward Store! Your <strong>${kid.starBalance} ⭐</strong> are safe in your wallet.</span>`;
-  }
+  lockBanner.className = 'rounded-2xl p-4 border text-sm font-bold ' +
+    (unlockedCount ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900');
+  lockBanner.textContent = familyRewards.length
+    ? (unlockedCount ? '🔓 ' : '🔒 ') + unlockedCount + ' of ' + familyRewards.length +
+      ' rewards unlocked. Check each reward for the Must-Dos and stars you need.'
+    : 'Your rewards will appear here when a parent adds them.';
 
   // Render Section 1: Must-Do Chores (Gatekeepers)
   const mandListEl = document.getElementById('kid-mandatory-list');
@@ -1991,23 +2170,23 @@ function renderKidDashboard() {
       : bonusTasks.map((t) => renderKidChoreCard(t)).join('');
 
   // Render Reward Store Grid
-  const familyRewards = appData.rewards.filter((r) => r.parentId === kid.parentId);
   const storeGridEl = document.getElementById('kid-reward-store-grid');
   storeGridEl.innerHTML =
     familyRewards.length === 0
       ? `<div class="col-span-full bg-white rounded-3xl p-8 border border-dashed border-slate-300 text-center text-sm text-slate-500">Your parent hasn't added any items to the Reward Store yet!</div>`
       : familyRewards
           .map((rew) => {
+            const gate = gates.get(rew.id);
             const canAfford = (kid.starBalance || 0) >= rew.cost;
             const missingStars = Math.max(0, rew.cost - (kid.starBalance || 0));
             const progressPct = Math.min(100, Math.round(((kid.starBalance || 0) / rew.cost) * 100));
 
             let ctaButtonHtml = '';
-            if (!isGatekeeperUnlocked) {
+            if (!gate.unlocked) {
               ctaButtonHtml = `
                 <button type="button" disabled
                   class="w-full py-2.5 px-3 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold cursor-not-allowed">
-                  🔒 Finish Must-Dos First
+                  🔒 ${gate.lockReason}
                 </button>`;
             } else if (!canAfford) {
               ctaButtonHtml = `
@@ -2030,7 +2209,7 @@ function renderKidDashboard() {
 
             return `
               <div class="bg-white rounded-3xl border-2 ${
-                isGatekeeperUnlocked && canAfford ? 'border-amber-300 shadow-md shadow-amber-100' : 'border-slate-200'
+                gate.unlocked && canAfford ? 'border-amber-300 shadow-md shadow-amber-100' : 'border-slate-200'
               } p-5 flex flex-col justify-between gap-4 transition">
                 <div class="space-y-2.5">
                   <div class="flex items-center justify-between">
@@ -2044,43 +2223,21 @@ function renderKidDashboard() {
                     ${rew.description ? `<p class="text-xs text-slate-500 mt-1">${escapeHtml(rew.description)}</p>` : ''}
                   </div>
                 </div>
-                <div>${ctaButtonHtml}</div>
+                <div class="space-y-3">
+                  <p class="text-xs font-bold text-slate-700">${gate.unlocked ? '🔓 Reward unlocked' : 'Complete all of these'}</p>
+                  ${gate.groups.map(group => `
+                    <div class="rounded-xl p-3 text-xs ${group.unlocked ? 'bg-emerald-50 text-emerald-900' : 'bg-indigo-50 text-indigo-900'}">
+                      <p class="font-bold">${escapeHtml(group.label)}${group.unlocked ? ' ✓ Done' : ''}</p>
+                      <p class="mt-1">${group.progress}</p>
+                    </div>`).join('')}
+                  ${ctaButtonHtml}
+                </div>
               </div>
             `;
           })
           .join('');
 
-  // Render My Claimed Rewards Strip
-  const myClaims = appData.claimedRewards.filter((c) => c.kidId === kid.id);
-  const claimsSec = document.getElementById('kid-claimed-strip-section');
-  const claimsList = document.getElementById('kid-claimed-strip-list');
-  if (myClaims.length > 0) {
-    claimsSec.classList.remove('hidden');
-    claimsList.innerHTML = myClaims
-      .map(
-        (c) => `
-        <div class="p-3.5 rounded-2xl border ${
-          c.status === 'fulfilled' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-violet-50/70 border-violet-200'
-        } flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="text-2xl">${c.rewardIcon}</span>
-            <div class="min-w-0">
-              <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(c.rewardTitle)}</p>
-              <p class="text-[11px] text-slate-500">${c.cost} ⭐ • ${escapeHtml(c.claimedAt)}</p>
-            </div>
-          </div>
-          <span class="text-[11px] font-bold px-2 py-1 rounded-lg shrink-0 ${
-            c.status === 'fulfilled' ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-100 text-violet-800'
-          }">
-            ${c.status === 'fulfilled' ? '✅ Fulfilled' : '⏳ Waiting for Parent'}
-          </span>
-        </div>
-      `
-      )
-      .join('');
-  } else {
-    claimsSec.classList.add('hidden');
-  }
+  refreshVouchers();
 }
 
 function renderKidChoreCard(task) {
@@ -2290,6 +2447,22 @@ function formatLocalTimestamp(value) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' }) + `, ${time}`;
 }
 
+function formatVoucherTimestamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    console.warn('Unable to parse reward redemption timestamp:', value);
+    return 'Date unavailable';
+  }
+
+  return date.toLocaleString([], {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 function escapeHtml(str) {
   if (typeof str !== 'string') return '';
   return str
@@ -2301,10 +2474,18 @@ function escapeHtml(str) {
 }
 
 window.onload = async function () {
+  document.addEventListener('visibilitychange', scheduleFamilyRefresh);
+  for (const event of ['pageshow', 'focus', 'online']) {
+    window.addEventListener(event, scheduleFamilyRefresh);
+  }
+  setInterval(scheduleFamilyRefresh, 45000);
   const { data: { session: activeSession } } = await sb.auth.getSession();
   if (activeSession && activeSession.user) {
-    await syncFamilyState(activeSession.user);
-    subscribeToFamilyRealtime();
+    if (await syncFamilyState(activeSession.user) === false) {
+      showToast('Unable to load your family. Please sign in again.');
+    } else {
+      subscribeToFamilyRealtime();
+    }
   }
   renderApp();
 };
