@@ -167,6 +167,10 @@ let smartSuggestionMethod = null;
 let pendingUploadDataUrl = null;
 let pendingUploadBlob = null;
 let realtimeChannel = null;
+let refreshTimer;
+let refreshVersion = 0;
+let foregroundSync = false;
+let refreshQueued = false;
 
 function saveSelectedKidPreference() {
   try {
@@ -191,7 +195,22 @@ function getSelectedKidPreference() {
 /**
  * Hydrates in-memory appData from Supabase for the currently signed-in parent or kid
  */
-async function syncFamilyState(authUser) {
+async function syncFamilyState(authUser, background = false) {
+  const version = ++refreshVersion;
+  if (background) return loadFamilyState(authUser, version);
+  foregroundSync = true;
+  try {
+    return await loadFamilyState(authUser, version);
+  } finally {
+    if (version === refreshVersion) {
+      foregroundSync = false;
+      if (refreshQueued) scheduleFamilyRefresh();
+      refreshQueued = false;
+    }
+  }
+}
+
+async function loadFamilyState(authUser, version) {
   if (!authUser) {
     appData = createEmptyData();
     session = null;
@@ -204,10 +223,14 @@ async function syncFamilyState(authUser) {
     .eq('id', authUser.id)
     .maybeSingle();
 
+  if (version !== refreshVersion) return false;
   if (profileErr || !myProfile) {
     console.error('Failed to fetch user profile:', profileErr);
+    // A temporary connection failure must not disable future refreshes.
+    if (profileErr && session?.userId === authUser.id) return false;
     appData = createEmptyData();
     session = null;
+    renderApp();
     return false;
   }
 
@@ -238,8 +261,9 @@ async function syncFamilyState(authUser) {
     sb.from('redemptions').select('*').eq('parent_id', familyParentId).order('created_at', { ascending: false }),
   ]);
 
+  if (version !== refreshVersion) return false;
   if ([parentRes, kidsRes, tasksRes, rewardsRes, claimsRes].some(result => result.error)) {
-    showToast('Family data could not be refreshed. Reload to check the latest changes.');
+    showToast('Unable to refresh family data. Check your connection.');
     return false;
   }
   const parentRow = parentRes.data;
@@ -260,6 +284,7 @@ async function syncFamilyState(authUser) {
     }
     if (error || paths.some(path => !proofs.has(path))) showToast('Some photos could not be loaded. Refresh to retry.');
   }
+  if (version !== refreshVersion) return false;
   const kidsMap = {};
   const mappedKids = kidRows.map((k) => {
     const mapped = {
@@ -355,19 +380,49 @@ function subscribeToFamilyRealtime() {
   }
   if (!session) return;
 
-  realtimeChannel = sb
+  const channel = sb
     .channel('familyquest-live')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, handleLiveChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'redemptions' }, handleLiveChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, handleLiveChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'rewards' }, handleLiveChange)
-    .subscribe();
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, scheduleFamilyRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'redemptions' }, scheduleFamilyRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleFamilyRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'rewards' }, scheduleFamilyRefresh);
+  realtimeChannel = channel;
+  channel.subscribe(status => {
+    if (channel !== realtimeChannel) return;
+    if (status === 'SUBSCRIBED') scheduleFamilyRefresh();
+    if (status === 'CLOSED') realtimeChannel = null;
+  });
 }
 
-async function handleLiveChange() {
-  const { data: { user } } = await sb.auth.getUser();
-  if (!user || user.id !== session?.userId) return false;
-  if (await syncFamilyState(user) === false || !session) return false;
+// Mobile browsers can suspend a socket without delivering the missed events.
+function scheduleFamilyRefresh() {
+  if (!session || document.hidden || navigator.onLine === false || refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    if (!session || document.hidden || navigator.onLine === false) return;
+    if (foregroundSync) {
+      refreshQueued = true;
+      return;
+    }
+    if (!realtimeChannel) subscribeToFamilyRealtime();
+    handleLiveChange(true).catch(error => console.warn('Family refresh failed:', error));
+  }, 250);
+}
+
+async function handleLiveChange(background = false) {
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  const version = refreshVersion;
+  const { data: { session: active } } = await sb.auth.getSession();
+  const user = active?.user;
+  if (version !== refreshVersion || !user || user.id !== session?.userId) return false;
+  const previous = background && JSON.stringify(appData);
+  if (await syncFamilyState(user, background) === false || !session) return false;
+  if (background && previous === JSON.stringify(appData)) return true;
+  const pending = document.querySelector('[data-pending-task]');
+  if (pending && !appData.tasks.some(t => t.id === pending.dataset.pendingTask && t.status === 'pending')) {
+    closeModal();
+  }
   renderApp();
   return true;
 }
@@ -521,6 +576,11 @@ async function handleKidSignIn(event) {
 }
 
 async function logout() {
+  ++refreshVersion;
+  foregroundSync = refreshQueued = false;
+  clearTimeout(refreshTimer);
+  refreshTimer = null;
+  session = null;
   if (realtimeChannel) {
     sb.removeChannel(realtimeChannel);
     realtimeChannel = null;
@@ -532,7 +592,6 @@ async function logout() {
   document.getElementById('parent-pending-tasks-list').replaceChildren();
   pendingUploadBlob = pendingUploadDataUrl = null;
   document.querySelectorAll('input[type="password"]').forEach(input => { input.value = ''; });
-  session = null;
   appData = createEmptyData();
   renderApp();
   showToast('Signed out.');
@@ -1401,7 +1460,7 @@ function openKidPendingModal(task) {
 
   openModal(
     'Waiting for Parent Approval',
-    `<div class="space-y-4">
+    `<div class="space-y-4" data-pending-task="${task.id}">
       <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-sm">
         ⏳ You submitted <strong>"${escapeHtml(task.title)}"</strong>${task.submittedAt ? ` (${task.submittedAt})` : ''}. Your parent will review it soon!
       </div>
@@ -2375,6 +2434,11 @@ function escapeHtml(str) {
 }
 
 window.onload = async function () {
+  document.addEventListener('visibilitychange', scheduleFamilyRefresh);
+  for (const event of ['pageshow', 'focus', 'online']) {
+    window.addEventListener(event, scheduleFamilyRefresh);
+  }
+  setInterval(scheduleFamilyRefresh, 45000);
   const { data: { session: activeSession } } = await sb.auth.getSession();
   if (activeSession && activeSession.user) {
     if (await syncFamilyState(activeSession.user) === false) {
