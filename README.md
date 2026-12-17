@@ -28,7 +28,8 @@ Built with plain HTML, CSS, JavaScript, Tailwind CSS CDN, and Supabase.
 - Earn stars from verified Bonus chores.
 - Submit photo proof or mark verification-ready chores complete.
 - Redeem unlocked rewards when enough stars are available.
-- Watch pending reward claims and their fulfillment status.
+- Confirm each redemption before spending stars, then open a phone-friendly voucher showing its local date and time.
+- Reopen pending tickets from My Vouchers or save a PNG to show a parent. Parents can match the voucher code in Parent Hub before fulfilling it. Saved images do not reflect later fulfillment or refunds.
 
 ### Shared
 

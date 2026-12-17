@@ -14,6 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-client.js"></script>
+  <script src="voucher.js"></script>
   <script src="script.js"></script>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -694,6 +695,8 @@
             <h2 class="font-display text-2xl font-bold text-slate-900">🏪 Reward Store — Spend Your Stars</h2>
             <p class="text-xs sm:text-sm text-slate-500">Finish the Must-Dos shown on a reward, then spend your stars.</p>
           </div>
+          <button type="button" id="my-vouchers" hidden onclick="openMyVouchers()"
+            class="rounded-full bg-violet-100 text-violet-900 border border-violet-200 text-sm font-bold px-4 py-2 hover:bg-violet-200"></button>
           <span id="kid-store-wallet-pill" class="px-3.5 py-1.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold">
             Wallet: 0 ⭐
           </span>
@@ -702,15 +705,6 @@
         <div id="kid-reward-store-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <!-- Populated dynamically -->
         </div>
-      </section>
-
-      <!-- MY CLAIMED REWARDS STRIP -->
-      <section id="kid-claimed-strip-section" class="hidden bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="font-display text-lg font-bold text-slate-900">🎟️ My Claimed Rewards</h3>
-          <span class="text-xs text-slate-500">Show your parent to enjoy your redeemed rewards!</span>
-        </div>
-        <div id="kid-claimed-strip-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
       </section>
 
     </main>

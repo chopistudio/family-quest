@@ -345,6 +345,7 @@ async function loadFamilyState(authUser, version) {
         rewardIcon: c.reward_icon || '🎁',
         cost: c.cost,
         claimedAt: c.created_at ? formatLocalTimestamp(c.created_at) : 'Recently',
+        createdAt: c.created_at,
         status: c.status || 'claimed',
       };
     }),
@@ -1673,7 +1674,7 @@ async function submitKidPhotoProof(event, taskId) {
 }
 
 /**
- * Redeems a Reward Store item when Gatekeeper is unlocked & balance >= cost
+ * Opens a confirmation before redeeming an unlocked, affordable Reward Store item.
  */
 async function redeemStoreReward(rewardId) {
   const kid = appData.kids.find((k) => k.id === session.userId);
@@ -1692,9 +1693,62 @@ async function redeemStoreReward(rewardId) {
     return;
   }
 
+  openModal('Confirm Redemption', `
+    <div class="space-y-5">
+      <div class="text-center rounded-2xl bg-amber-50 border border-amber-200 p-5">
+        <div class="text-4xl mb-2">${escapeHtml(reward.icon)}</div>
+        <h4 class="font-display text-xl font-bold text-slate-900">${escapeHtml(reward.title)}</h4>
+        <p class="mt-2 text-sm text-slate-600">Redeem this reward for <strong class="text-amber-700">${reward.cost} ⭐</strong>?</p>
+      </div>
+      <p class="text-sm text-slate-600 text-center">Your balance will be <strong>${kid.starBalance - reward.cost} ⭐</strong> after redeeming.</p>
+      <div class="grid grid-cols-2 gap-3">
+        <button type="button" onclick="closeModal()"
+          class="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold cursor-pointer">
+          Not now
+        </button>
+        <button type="button" onclick="confirmRewardRedemption('${reward.id}', ${reward.cost})"
+          class="py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-sm font-bold cursor-pointer">
+          Confirm redeem
+        </button>
+      </div>
+    </div>
+  `);
+}
+
+async function confirmRewardRedemption(rewardId, confirmedCost) {
+  const kid = appData.kids.find((k) => k.id === session.userId);
+  const reward = appData.rewards.find((r) => r.id === rewardId);
+  if (!kid || !reward) {
+    closeModal();
+    showToast('This reward is no longer available. Refresh and try again.');
+    return;
+  }
+
+  const gate = rewardGate(reward, kid.id);
+  if (confirmedCost !== reward.cost || !gate.unlocked || (kid.starBalance || 0) < reward.cost) {
+    closeModal();
+    showToast('Your reward or star balance changed. Check the Reward Store and try again.');
+    await handleLiveChange();
+    return;
+  }
+
+  const previousClaimIds = new Set(appData.claimedRewards.map((claim) => claim.id));
+  closeModal();
   if (await walletAction('redeem', rewardId, {
     p_amount: reward.cost, p_expected: kid.starBalance
-  }, 'Reward redeemed!')) launchConfetti();
+  }, 'Reward redeemed!')) {
+    if (session?.userId !== kid.id) return;
+    launchConfetti();
+    const newClaim = appData.claimedRewards.find(
+      (claim) => claim.kidId === kid.id && !previousClaimIds.has(claim.id) &&
+        claim.rewardTitle === reward.title && claim.cost === reward.cost && claim.status === 'claimed'
+    );
+    if (newClaim) {
+      openRewardVoucher(newClaim.id);
+    } else {
+      showToast('Reward redeemed. Check My Vouchers for your ticket.');
+    }
+  }
 }
 
 // =========================================================================
@@ -2038,7 +2092,7 @@ function renderParentActionQueues(pendingTasks, activeClaims) {
               <p class="text-sm font-bold text-slate-900">
                 ${claim.kidAvatar} ${escapeHtml(claim.kidName)} claimed <span class="text-violet-700">${escapeHtml(claim.rewardTitle)}</span> — <strong>${claim.cost} ⭐</strong>
               </p>
-              <p class="text-xs text-slate-400 mt-0.5">Redeemed ${escapeHtml(claim.claimedAt)}</p>
+                <p class="text-xs text-slate-500 mt-0.5">Redeemed ${escapeHtml(claim.claimedAt)} · ${escapeHtml(voucherCode(claim))}</p>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
@@ -2183,37 +2237,7 @@ function renderKidDashboard() {
           })
           .join('');
 
-  // Render My Claimed Rewards Strip
-  const myClaims = appData.claimedRewards.filter((c) => c.kidId === kid.id);
-  const claimsSec = document.getElementById('kid-claimed-strip-section');
-  const claimsList = document.getElementById('kid-claimed-strip-list');
-  if (myClaims.length > 0) {
-    claimsSec.classList.remove('hidden');
-    claimsList.innerHTML = myClaims
-      .map(
-        (c) => `
-        <div class="p-3.5 rounded-2xl border ${
-          c.status === 'fulfilled' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-violet-50/70 border-violet-200'
-        } flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="text-2xl">${c.rewardIcon}</span>
-            <div class="min-w-0">
-              <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(c.rewardTitle)}</p>
-              <p class="text-[11px] text-slate-500">${c.cost} ⭐ • ${escapeHtml(c.claimedAt)}</p>
-            </div>
-          </div>
-          <span class="text-[11px] font-bold px-2 py-1 rounded-lg shrink-0 ${
-            c.status === 'fulfilled' ? 'bg-emerald-100 text-emerald-800' : 'bg-violet-100 text-violet-800'
-          }">
-            ${c.status === 'fulfilled' ? '✅ Fulfilled' : '⏳ Waiting for Parent'}
-          </span>
-        </div>
-      `
-      )
-      .join('');
-  } else {
-    claimsSec.classList.add('hidden');
-  }
+  refreshVouchers();
 }
 
 function renderKidChoreCard(task) {
@@ -2421,6 +2445,22 @@ function formatLocalTimestamp(value) {
   }
 
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' }) + `, ${time}`;
+}
+
+function formatVoucherTimestamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    console.warn('Unable to parse reward redemption timestamp:', value);
+    return 'Date unavailable';
+  }
+
+  return date.toLocaleString([], {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 function escapeHtml(str) {

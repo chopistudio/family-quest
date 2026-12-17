@@ -3,6 +3,50 @@ body {
   background-attachment: fixed;
 }
 
+#app-modal:has(#reward-ticket) {
+  background: rgb(49 19 64 / 68%);
+  backdrop-filter: blur(5px);
+}
+#app-modal:has(#reward-ticket) > div {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  max-width: 390px;
+  max-height: 96dvh;
+}
+#app-modal:has(#reward-ticket) > div > div:first-child { display: none; }
+#reward-ticket {
+  width: min(100%, 56dvh);
+  margin: auto;
+  text-align: center;
+}
+#reward-ticket img {
+  width: 100%;
+  filter: drop-shadow(0 8px 10px rgb(38 12 44 / 25%));
+}
+.voucher-done {
+  width: 100%;
+  padding: 12px;
+  border-radius: 18px;
+  background: linear-gradient(105deg, #9e317b, #64237e);
+  font: 600 20px Fredoka, sans-serif;
+  color: white;
+  cursor: pointer;
+}
+#reward-ticket .voucher-done {
+  position: relative;
+  margin-top: 12px;
+  border: 2px solid #fff4da;
+}
+.voucher-save {
+  display: inline-block;
+  padding: 12px 20px;
+  color: white;
+  font-weight: 600;
+  text-shadow: 0 1px 4px #321839;
+}
+
 .theme-header,
 .theme-footer {
   background-color: #604878;
